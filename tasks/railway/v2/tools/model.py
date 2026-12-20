@@ -5,7 +5,7 @@ that two correct implementations choose the same seats.
 """
 import copy
 
-OK, SOLD_OUT, INVALID, NOT_FOUND, WITHHELD = range(5)
+OK, SOLD_OUT, INVALID, NOT_FOUND = range(4)
 LETTERS = ("ACF", "ACDF", "ABCDF")
 ROWS = (8, 13, 18)
 CARS = (1, 2, 4)
@@ -47,9 +47,8 @@ def cells(pax, legs):
 
 
 class Model:
-    def __init__(self, world, management=False):
+    def __init__(self, world):
         self.world = world
-        self.management = management
         self.orders = {}
         self.holds = {}  # (train, day, class, class-relative seat) -> (a,b,id,p,l)
         self.at = [[] for _ in range(world["stations"])]
@@ -247,8 +246,6 @@ class Model:
         feasible = all(self.available(r, b["class"], b["pax"], ignored) for r in resolved)
         if not feasible:
             return status == SOLD_OUT
-        if status == WITHHELD:
-            return self.management
         if status != OK or not event.get("order") or event["order"] in self.orders:
             return False
         output = event.get("seats", [])

@@ -1,6 +1,6 @@
 # 铁路订票系统 ABI 2 · 当前正式主线
 
-ABI 2 是当前正式任务：实时余票查询、区间票、原子改签、按票格部分退票、多线程并发与经营模式回放。ABI 1 的 `eval/railway_eval.py`、工作区、赛季和锚点独立保留，不可与 ABI 2 混用；版本边界见 [`../../../docs/VERSIONS.md`](../../../docs/VERSIONS.md)。私有强参考通过 `RAIL_V2_STRONG` 指定，禁止复制进公开包。
+ABI 2 是当前正式任务：实时余票查询、区间票、原子改签、按票格部分退票与多线程并发。ABI 1 的 `eval/railway_eval.py`、工作区、赛季和锚点独立保留，不可与 ABI 2 混用；版本边界见 [`../../../docs/VERSIONS.md`](../../../docs/VERSIONS.md)。私有强参考通过 `RAIL_V2_STRONG` 指定，禁止复制进公开包。
 
 ## 环境与构建
 
@@ -58,7 +58,7 @@ python3 tasks/railway/v2/validate.py \
   --build build-tsan/tasks/railway --out evidence/tsan
 ```
 
-`validate.py` 在隔离的串行 `ctest -j1` 中运行真实测试并记录 `generator_hashes`、`tests_passed`、`asan_ubsan`、`tsan`、`cross_platform_generator`，输出 `validation.json`。每个 `--out` 目录必须是新目录。sanitizer 构建会自动关闭 v1 评测器对子进程的 `RLIMIT_AS` 上限（sanitizer 需要大地址空间影子内存），TSan 测试小负载保持 20000 意图以覆盖订票变异体。`--compare <other/validation.json>` 可额外核对另一平台的生成器哈希，但跨平台一致性仅作为参考记录，**不是评分关卡**。
+`validate.py` 在隔离的串行 `ctest -j1` 中运行真实测试并记录 `generator_hashes`、`tests_passed`、`asan_ubsan`、`tsan`，输出 `validation.json`。每个 `--out` 目录必须是新目录。sanitizer 构建会自动关闭 v1 评测器对子进程的 `RLIMIT_AS` 上限（sanitizer 需要大地址空间影子内存），TSan 测试小负载保持 20000 意图以覆盖订票变异体。
 
 ## 赛季、校准与锚点
 
@@ -208,11 +208,7 @@ $E score \
 
 发布关卡为正确性（`correctness_passed`）、ASan/UBSan（`checks.asan_ubsan=true`）和 TSan（`checks.tsan=true`）三项。四项分项均有效且三项关卡通过时，结果 `status="validated"`、`total` 为数值且 `release.publishable=true`；否则 `total=null`、`status="experimental"`、`release.publishable=false`，并在 `release.missing` 列出缺失关卡。每接口至少 10000 个样本才形成性能成绩；单场景 t1 满足率低于强参考 85% 时该场景性能记 -100、偏好与内存记 0；内存扣除 calibration 测得的压测器开销后与强参考比较。
 
-**当前不再作为评分或发布关卡的项目**：
-
-- `pilots` / `pilot_gate`：已移除；`pilots.py` 仅保留为可选试跑脚本；
-- `cross_platform_generator`：`validate.py` 仍可记录，供参考，但不是发布关卡；
-- `management` 经营分项：已移除；`tools/management.py` 仅保留为可选研究工具，`--management` 不再是 `evaluate.py score` 参数，经营回放不计入总分。
+评分范围仅包含上述四个分项和三项发布关卡。
 
 ## 裁判说明
 

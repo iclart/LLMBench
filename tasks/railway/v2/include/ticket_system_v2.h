@@ -1,14 +1,11 @@
 #pragma once
 #include "ticket_system.h"
 
-// Experimental ABI 2. ABI 1 and its season/scoring artifacts remain unchanged.
+// ABI 2. ABI 1 and its season/scoring artifacts remain unchanged.
 namespace rail::v2 {
 inline constexpr uint32_t kAbiVersion = 2;
-enum class Mode : uint8_t { Performance, Management };
-struct Options {
-  Mode mode = Mode::Performance;
-  uint32_t service_weight_minutes = 0;
-};
+// Reserved for future interface options; currently empty.
+struct Options {};
 struct QueryRequest {
   uint32_t from, to;
   int32_t earliest;

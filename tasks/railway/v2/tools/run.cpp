@@ -121,12 +121,9 @@ int run(int argc, char** argv) {
   if (!threads || threads > 256) throw std::runtime_error("threads must be 1..256");
   const auto world = railtools::load_world(argv[1]); railtools::validate_world(world);
   railtools::WorldView view(world);
-  std::ifstream input(argv[2]); std::string tag; unsigned version, mode;
-  v2::Options options;
+  std::ifstream input(argv[2]); std::string tag; unsigned version;
+  v2::Options options{};
   if (!(input >> tag >> version) || tag != "RAILV2" || version != 2) throw std::runtime_error("expected RAILV2 2");
-  input >> tag >> mode >> options.service_weight_minutes;
-  if (tag != "OPTIONS" || mode > 1) throw std::runtime_error("invalid options");
-  options.mode = v2::Mode(mode);
   std::vector<Command> commands; size_t boundary[4]{};
   const char* phases[] = {"PREFILL", "MAIN", "QUIET"};
   for (unsigned p = 0; p < 3; ++p) {
@@ -243,8 +240,7 @@ int run(int argc, char** argv) {
   for (size_t i = boundary[2]; i < commands.size(); ++i) play(i);
   std::ofstream out(argv[4]);
   if (!out) throw std::runtime_error("cannot write log");
-  out << "{\"kind\":\"header\",\"schema_version\":2,\"abi_version\":2,\"mode\":" << mode
-      << ",\"lambda\":" << options.service_weight_minutes << ",\"threads\":" << threads
+  out << "{\"kind\":\"header\",\"schema_version\":2,\"abi_version\":2,\"threads\":" << threads
       << ",\"init_ns\":" << ns(initialized - epoch) << ",\"main_ns\":" << ns(finish - start) << ",\"calls\":" << commands.size() << "}\n";
   for (unsigned phase = 0; phase < 3; ++phase)
     for (size_t i = boundary[phase]; i < boundary[phase + 1]; ++i) write_event(out, i, phases[phase], commands[i], events[i]);

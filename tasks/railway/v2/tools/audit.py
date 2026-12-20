@@ -3,7 +3,7 @@
 Lifetimes use guaranteed/possible occupancy envelopes. They can prove errors
 without guessing a linearization order; they cannot prove every history.
 """
-from model import Model, OK, SOLD_OUT, INVALID, NOT_FOUND, WITHHELD, cells
+from model import Model, OK, SOLD_OUT, INVALID, NOT_FOUND, cells
 
 
 def audit(initial, events):
@@ -25,8 +25,6 @@ def audit(initial, events):
             if e["status"] != INVALID:
                 fail("invalid_booking", e)
             continue
-        if e["status"] == WITHHELD and not initial.management:
-            fail("withheld_in_performance", e)
         if e["op"]=="B" and e["status"] in (INVALID,NOT_FOUND):
             fail("booking_status",e)
         if e["status"] != OK:

@@ -75,7 +75,7 @@ def generate(world, seed, scenario, count):
         t, day, origin, destination = leg()
         quiet.append(f"Q {origin} {destination} {day * 1440 + 300} 5 0 1")
         quiet.append("B " + book())
-    return ("RAILV2 2\nOPTIONS 0 0\nPREFILL " + str(len(prefill)) + "\n" + "\n".join(prefill) +
+    return ("RAILV2 2\nPREFILL " + str(len(prefill)) + "\n" + "\n".join(prefill) +
             "\nMAIN " + str(len(main)) + "\n" + "\n".join(main) + "\nQUIET " + str(len(quiet)) +
             "\n" + "\n".join(quiet) + "\nEND\n")
 

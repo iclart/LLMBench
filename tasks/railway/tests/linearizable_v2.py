@@ -27,7 +27,7 @@ main=["E 0 1 1 0 0 0 1 0 1 0 0", "Q 0 1 360 2 0 1", "R 0 1", "R 0 8",
 with tempfile.TemporaryDirectory() as directory:
     root=Path(directory);world=root/"world.world";world.write_text(world_text);parsed=load_world(world)
     load=root/"test.load"
-    load.write_text("RAILV2 2\nOPTIONS 0 0\nPREFILL 43\n"+"\n".join(prefill)+"\nMAIN 8\n"+"\n".join(main)+"\nQUIET 1\nQ 0 1 360 2 0 1\nEND\n")
+    load.write_text("RAILV2 2\nPREFILL 43\n"+"\n".join(prefill)+"\nMAIN 8\n"+"\n".join(main)+"\nQUIET 1\nQ 0 1 360 2 0 1\nEND\n")
     for engine in args.engine:
         for threads in (1,4,16):
             for repeat in range(4):
@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory() as directory:
                     raise AssertionError((str(engine),threads,repeat,verdict))
 print(f"{len(args.engine)*12} complete observed histories passed (8 concurrent calls each)")
 
-# The short Windows pilot exposed two useful specification regressions:
+# The short Windows run exposed two useful specification regressions:
 # malformed replacement passenger counts take precedence over unknown orders,
 # and transfer-arrival canonicalization is not the global query tie breaker.
 tie_world="""RAILWORLD 2
@@ -60,7 +60,7 @@ END
 with tempfile.TemporaryDirectory() as directory:
     root=Path(directory);world=root/'world.world';world.write_text(tie_world);parsed=load_world(world)
     load=root/'test.load'
-    load.write_text('RAILV2 2\nOPTIONS 0 0\nPREFILL 0\nMAIN 1\nE 0 73 1 0 0 0 1 0 1 0 0\nQUIET 1\nQ 0 3 360 2 0 1\nEND\n')
+    load.write_text('RAILV2 2\nPREFILL 0\nMAIN 1\nE 0 73 1 0 0 0 1 0 1 0 0\nQUIET 1\nQ 0 3 360 2 0 1\nEND\n')
     for engine in args.engine:
         trace=root/'trace.jsonl'
         subprocess.run([str(engine.resolve()),str(world),str(load),'1',str(trace)],check=True,capture_output=True)

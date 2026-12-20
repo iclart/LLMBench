@@ -69,7 +69,7 @@ Event readevent(const J& j){Event e;e.idx=I(j["index"]);e.thread=I(j["thread"]);
  else if(e.op=='E'||e.op=='R'){const auto& r=j["request"];e.order=e.target=r["order"].u64();e.mask=uint32_t(r["cells"].num());if(e.op=='E')e.book=readbook(r["replacement"]);}
  if((e.op=='B'||e.op=='E')&&e.status==0){e.order=j["order"].u64();for(const auto& row:j["seats"].a){vector<Seat> r;for(const auto& sj:row.a){if(sj.a.size()!=3)throw runtime_error("bad seat");r.push_back({I(sj[0]),I(sj[1]),I(sj[2])});}e.seats.push_back(move(r));}}
  return e;}
-constexpr int OK=0,SOLD_OUT=1,INVALID=2,NOT_FOUND=3,WITHHELD=4;
+constexpr int OK=0,SOLD_OUT=1,INVALID=2,NOT_FOUND=3;
 constexpr int COUNTS[3]={24,104,450}, ROWS[3]={8,13,18}, CARS[3]={1,2,4};
 const string LETTERS[3]={"ACF","ACDF","ABCDF"};
 struct Resolved{int train,day,a,b;RouteLeg leg;};
@@ -81,14 +81,14 @@ using Holds=unordered_map<Key,vector<Hold>,KeyHash>;
 struct BaseIndices{vector<vector<pair<int,int>>> at;vector<vector<uint64_t>> incoming;vector<unordered_map<int,int>> stops;unordered_map<int,unordered_map<int,vector<pair<int,int>>>> ending;unordered_map<int,array<vector<uint64_t>,4>> reach;};
 class Model{
 public:
- const World* world;shared_ptr<BaseIndices> index;bool management=false;
+ const World* world;shared_ptr<BaseIndices> index;
  unordered_map<uint64_t,Order> orders;Holds holds;
  const Holds* base_holds=nullptr;set<tuple<uint64_t,int,int>> skipped;
- explicit Model(const World& w,bool m=false):world(&w),index(make_shared<BaseIndices>()),management(m){index->at.resize(w.stations);index->incoming.assign(w.stations,vector<uint64_t>((w.stations+63)/64));index->stops.resize(w.trains.size());for(int t=0;t<int(w.trains.size());t++){unordered_set<int> prev;for(int i=0;i<int(w.trains[t].size());++i){auto station=w.trains[t][i].station;index->at[station].push_back({t,i});index->stops[t][station]=i;for(int source:prev)index->incoming[station][source/64]|=1ull<<(source%64);prev.insert(station);}}}
- Model(const World* w,shared_ptr<BaseIndices> ix,bool m):world(w),index(move(ix)),management(m){}
+ explicit Model(const World& w):world(&w),index(make_shared<BaseIndices>()){index->at.resize(w.stations);index->incoming.assign(w.stations,vector<uint64_t>((w.stations+63)/64));index->stops.resize(w.trains.size());for(int t=0;t<int(w.trains.size());t++){unordered_set<int> prev;for(int i=0;i<int(w.trains[t].size());++i){auto station=w.trains[t][i].station;index->at[station].push_back({t,i});index->stops[t][station]=i;for(int source:prev)index->incoming[station][source/64]|=1ull<<(source%64);prev.insert(station);}}}
+ Model(const World* w,shared_ptr<BaseIndices> ix):world(w),index(move(ix)){}
  static Model inventory_overlay(const Model& initial){
   // Only the timetable is shared; base holds are read-only for this audit.
-  Model out(initial.world,initial.index,initial.management);out.base_holds=&initial.holds;return out;
+  Model out(initial.world,initial.index);out.base_holds=&initial.holds;return out;
  }
  optional<vector<Resolved>> validate(const Book& b)const{if(b.legs.empty()||b.legs.size()>3||b.pax<1||b.pax>5||b.cls<0||b.cls>2)return nullopt;vector<Resolved> v;set<int> stations;set<pair<int,int>> used;stations.insert(b.legs[0][2]);for(const auto& leg:b.legs){auto [t,d,a,z]=leg;if(t<0||t>=int(world->trains.size())||d<0||d>=3)return nullopt;auto& lookup=index->stops[t];auto i=lookup.find(a),j=lookup.find(z);if(i==lookup.end()||j==lookup.end()||i->second>=j->second)return nullopt;if(!stations.insert(z).second||!used.insert({t,d}).second)return nullopt;const auto& st=world->trains[t];RouteLeg actual={t,d,a,z,d*1440+st[i->second].depart,d*1440+st[j->second].arrive};if(!v.empty()&&(v.back().leg[3]!=a||v.back().leg[5]+30>actual[4]))return nullopt;v.push_back({t,d,i->second,j->second,actual});}return v;}
  static int seatindex(int cls,const Seat& x){if(cls<0||cls>2||x[0]<CARS[cls]||x[0]>=CARS[cls]+(cls==0?1:cls==1?2:5)||x[1]<1||x[1]>ROWS[cls])return -1;auto col=LETTERS[cls].find(char(x[2]));if(col==string::npos)return -1;return ((x[0]-CARS[cls])*ROWS[cls]+x[1]-1)*int(LETTERS[cls].size())+int(col);}
@@ -153,7 +153,6 @@ public:
   }else if(!resolved)return e.status==INVALID;
   if(!resolved)return e.status==INVALID;
   for(auto& r:*resolved)if(!available(r,b.cls,b.pax,ignore))return e.status==SOLD_OUT;
-  if(e.status==WITHHELD)return management;
   if(e.status!=OK||e.order==0||orders.count(e.order))return false;
   if(e.seats.size()!=resolved->size())return false;
   Order next;next.book=b;next.resolved=*resolved;next.active=cells(b.pax,int(resolved->size()));
@@ -189,7 +188,6 @@ AuditResult audit(const Model& initial,const vector<const Event*>& events){
  auto fail=[&](string kind,const Event& e){errors.push_back({move(kind),e.idx,{},{}});};
  for(auto ep:events){const auto& e=*ep;if(e.op!='B'&&e.op!='E')continue;auto resolved=initial.validate(e.book);
   if(!resolved){if(e.status!=INVALID)fail("invalid_booking",e);continue;}
-  if(e.status==WITHHELD&&!initial.management)fail("withheld_in_performance",e);
   if(e.op=='B'&&(e.status==INVALID||e.status==NOT_FOUND))fail("booking_status",e);
   if(e.status!=OK)continue;
   if(!e.order||allorders.count(e.order)){fail("order_identity",e);continue;}
@@ -297,8 +295,8 @@ AuditResult audit(const Model& initial,const vector<const Event*>& events){
  return {move(final),move(errors),{int(selected.size()),livebefore-dying.size()+lifetimes.size()}};
 }
 
-struct Header{int threads=0,mode=0,calls=0;uint64_t init_ns=0,main_ns=0;};
-Header readheader(const J& j){return {I(j["threads"]),I(j["mode"]),I(j["calls"]),j["init_ns"].u64(),j["main_ns"].u64()};}
+struct Header{int threads=0,calls=0;uint64_t init_ns=0,main_ns=0;};
+Header readheader(const J& j){return {I(j["threads"]),I(j["calls"]),j["init_ns"].u64(),j["main_ns"].u64()};}
 
 struct Verdict{
  bool ok=false;vector<Error> errors;int exact=0,unresolved=0;vector<Coverage> coverage;
@@ -376,14 +374,14 @@ optional<Model> linearize(const Model& initial,const vector<const Event*>& event
 int64_t percentile(vector<int64_t> v,double p){if(v.empty())return -1;const size_t k=max(size_t(1),size_t(ceil(v.size()*p)))-1;nth_element(v.begin(),v.begin()+k,v.end());return v[k];}
 
 Verdict check(const World& world,const Header& h,const vector<Event>& events){
- if(h.calls!=int(events.size())||h.threads<1||h.threads>256||h.mode<0||h.mode>1)throw runtime_error("invalid ABI 2 log header/count");
+ if(h.calls!=int(events.size())||h.threads<1||h.threads>256)throw runtime_error("invalid ABI 2 log header/count");
  vector<unsigned char> seen(events.size(),0);
  for(const auto& e:events){
   if(e.idx<0||size_t(e.idx)>=events.size()||seen[e.idx]++)throw runtime_error("missing/duplicate event index");
-  if(e.start>e.end||e.status<0||e.status>4||e.phase<0||e.phase>2||string("QBER").find(e.op)==string::npos)throw runtime_error("bad event window/phase/op/status");
+  if(e.start>e.end||e.status<0||e.status>3||e.phase<0||e.phase>2||string("QBER").find(e.op)==string::npos)throw runtime_error("bad event window/phase/op/status");
  }
  Verdict result; if(h.init_ns>30000000000ull){result.errors.push_back({"init exceeds 30 seconds",-1,{},{}});return result;}
- Model model(world,h.mode==1);
+ Model model(world);
  vector<const Event*> chronological;chronological.reserve(events.size());for(auto& e:events)chronological.push_back(&e);
  sort(chronological.begin(),chronological.end(),[](auto a,auto b){return tie(a->start,a->end,a->idx)<tie(b->start,b->end,b->idx);});
  vector<vector<const Event*>> groups;groups.reserve(events.size()/4+10);vector<const Event*> group;uint64_t end=0;

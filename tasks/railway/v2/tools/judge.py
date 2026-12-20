@@ -8,7 +8,7 @@ import argparse
 import json
 import math
 from pathlib import Path
-from model import Model, linearize, load_world, OK, INVALID, SOLD_OUT, WITHHELD
+from model import Model, linearize, load_world, OK, INVALID, SOLD_OUT
 from model import LETTERS
 from audit import audit
 
@@ -57,17 +57,17 @@ def preferences(events):
 def check(world, header, events):
     if header.get("schema_version") != 2 or header.get("abi_version") != 2 or header.get("calls") != len(events):
         raise ValueError("invalid ABI 2 log header/count")
-    if not 1 <= header["threads"] <= 256 or header["mode"] not in (0,1):
-        raise ValueError("invalid execution mode/thread count")
+    if not 1 <= header["threads"] <= 256:
+        raise ValueError("invalid thread count")
     if sorted(e["index"] for e in events) != list(range(len(events))):
         raise ValueError("missing/duplicate event index")
-    if any(e["start"] > e["end"] or e["start"] < 0 or e["status"] not in range(5) for e in events):
+    if any(e["start"] > e["end"] or e["start"] < 0 or e["status"] not in range(4) for e in events):
         raise ValueError("invalid call window/status")
     if any(e["phase"] not in ("PREFILL","MAIN","QUIET") or e["op"] not in ("Q","B","E","R") for e in events):
         raise ValueError("unknown event phase/operation")
     if header["init_ns"] > 30_000_000_000:
         return {"ok": False, "errors": ["init exceeds 30 seconds"]}
-    model = Model(world, management=header["mode"] == 1)
+    model = Model(world)
     errors, uncertain, exact = [], 0, 0
     chronological = sorted(events, key=lambda e: (e["start"], e["end"], e["index"]))
     # Overlap components are separated by a genuine quiescent point.

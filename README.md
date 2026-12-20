@@ -6,14 +6,13 @@
 
 **ABI 2 是当前主线题目与默认开发目标。** 规格见 [任务说明](tasks/railway/v2/TASK.md)、[接口头文件](tasks/railway/v2/include/ticket_system_v2.h)，完整构建、赛季、锚点、严格模式运行与评分步骤见 [ABI 2 运行指南](tasks/railway/v2/README.md)。
 
-ABI 2 支持实时库存查询、区间票、原子改签、按票格部分退票、多线程并发与经营模式接口；经营回放目前不计入总分。
+ABI 2 支持实时库存查询、区间票、原子改签、按票格部分退票与多线程并发。
 
 ### 评分口径与评分线
 
 - 总分四项权重：性能 **72%**、功能 **10%**、偏好 **10%**、内存 **8%**（合计 100%）。
 - 发布关卡：**正确性**、**ASan/UBSan**、**TSan**。三项关卡通过且四项分项均有效时，`evaluate.py score` 输出数值 `total`、`status="validated"` 和 `release.publishable=true`；否则 `total=null`、`status="experimental"`、`release.publishable=false`。
 - **双物理核与四物理核都是正式评分线。** `pin_four_cores()` 在 ≥4 个物理核时每核取 1 个逻辑 CPU，在 2–3 个物理核时使用最多 4 个允许的逻辑 CPU；双核机器（2 物理核 × 2 SMT，`cpus=[0,1,2,3]`）与四物理核机器可分别生成锚点并直接对比。评分要求 measured/baseline/strong 的 `task_version`、`inputs_sha256`、`platform`、`cpus`、`compile_flags` 等环境字段一致。
-- 跨平台生成一致性仍可由 `validate.py --compare` 记录作参考，但不是评分关卡；`pilots`、`pilot_gate` 和 `management` 分项已从评分与发布关卡移除，`pilots.py`、`tools/management.py` 仅保留为可选工具。
 
 ### 构建及基础测试
 

@@ -13,7 +13,6 @@ TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
 from model import Model, linearize, load_world
 from judge import check
-from management import offline, frontier, generate as market, simulate, ride_minutes, export_episode
 from generate import generate
 import scoring
 
@@ -141,27 +140,6 @@ class ToolsTest(unittest.TestCase):
         self.assertIsNone(linearize(Model(world),[book,bad])[0])
         bad["thread"]=2
         self.assertIsNotNone(linearize(Model(world),[book,bad])[0])
-
-    def test_interval_flow_matches_bruteforce(self):
-        rng = random.Random(39)
-        for _ in range(30):
-            requests = []
-            for _ in range(8):
-                a = rng.randrange(3); requests.append((0, a, rng.randrange(a + 1, 4)))
-            episode = {"trains": 1, "capacity": 2, "durations": (2, 5, 3), "requests": requests}
-            for weight in (0, 3, 9):
-                best = 0
-                for mask in range(1 << len(requests)):
-                    selected = [r for i, r in enumerate(requests) if mask >> i & 1]
-                    if all(sum(a <= segment < b for _, a, b in selected) <= 2 for segment in range(3)):
-                        best = max(best, sum(ride_minutes(episode["durations"],a,b) + weight for _, a, b in selected))
-                self.assertEqual(offline(episode, weight)["utility"], best)
-
-    def test_origin_only_can_be_degenerate(self):
-        episode = {"trains": 1, "capacity": 2, "durations": (1, 9),
-                   "requests": [(0, 0, 1)] * 8 + [(0, 0, 2)] * 8}
-        points, _ = frontier(episode)
-        self.assertEqual(points, [(2, 20)])
 
     def test_mixed_snapshot_rejected(self):
         world = {"stations": 2, "trains": [[(0, 360, 360), (1, 400, 400)]] * 2}
