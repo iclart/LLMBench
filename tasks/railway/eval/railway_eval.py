@@ -91,6 +91,11 @@ class Tools:
         for name in ("railgen", "railjudge", "railexec"):
             if not (self.dir / name).exists():
                 raise SystemExit(f"{self.dir / name} not found; build the project first")
+        cache = self.dir.parents[1] / "CMakeCache.txt"
+        text = cache.read_text() if cache.exists() else ""
+        # Sanitizer runtimes reserve large shadow address spaces, which cannot
+        # fit under the 8 GiB RLIMIT_AS safety cap.
+        self.sanitized = any(flag in text for flag in ("RAIL_ASAN_UBSAN:BOOL=ON", "RAIL_TSAN:BOOL=ON"))
 
     def __getattr__(self, name):
         return self.dir / name
@@ -215,7 +220,8 @@ def bench_once(tools, bench, sp, scenario, threads, args, *, timeout, workdir, l
     logf = Path(workdir) / f"{scenario}_t{threads}.log"
     run = run_sandboxed([bench, sp["world"], load, threads, logf], cpus=parse_cpus(args.cpus),
                         sandbox=args.sandbox, ro_paths=[sp["dir"], bench, tools.railexec],
-                        rw_path=workdir, timeout=timeout, tools=tools)
+                        rw_path=workdir, timeout=timeout, tools=tools,
+                        cap_memory=not tools.sanitized, proc=tools.sanitized)
     verdict = None
     if run.exit == 0 and logf.exists():
         j = subprocess.run([tools.railjudge, sp["world"], load, answers, logf, "--json", str(logf) + ".json"],
@@ -493,7 +499,8 @@ def functional(tools, rrun, sp, args, work):
     def launch(start):
         run = run_sandboxed([rrun, "func", sp["world"], sp["suite"], "--from", start, "--trace", trace],
                             cpus=parse_cpus(args.cpus), sandbox=args.sandbox, ro_paths=[sp["dir"], rrun, tools.railexec],
-                            rw_path=work, timeout=FUNCTIONAL_TIMEOUT_S, tools=tools)
+                            rw_path=work, timeout=FUNCTIONAL_TIMEOUT_S, tools=tools,
+                            cap_memory=not tools.sanitized, proc=tools.sanitized)
         if run.timed_out:
             return "timeout"
         if run.exit in (0, 1):

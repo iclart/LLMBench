@@ -44,7 +44,9 @@ def render(comparison=None, studies=(), evaluation=None, validation=None, pilots
                               for name,family in study["families"].items() for e in family["entries"])))
     if evaluation:
         content.append("<h2>新版实现验证</h2>")
-        content.append("<p>任务指纹："+html.escape(evaluation["task_version"])+"；状态：实验版。正式总分：未启用。</p>")
+        total = evaluation.get("total")
+        total_text = f"{total:.2f}" if isinstance(total, (int, float)) else "未通过发布关卡，无总分"
+        content.append("<p>任务指纹："+html.escape(evaluation["task_version"])+"；状态：实验版。正式总分："+html.escape(total_text)+"</p>")
         content.append(table(("测量","正确性检查","吞吐 /s","查询 p99 ns","订票 p99 ns","改签 p99 ns","退票 p99 ns"),
                              ((key,value["ok"],round(value.get("throughput",0)),*[value.get("latency",{}).get(op,{}).get("p99_ns","–") for op in ("query","book","exchange","refund")])
                               for key,value in evaluation["measurements"].items())))
@@ -52,10 +54,10 @@ def render(comparison=None, studies=(), evaluation=None, validation=None, pilots
         content.append("<p>未完成的发布关卡："+html.escape("、".join(evaluation.get("release",{}).get("missing",[])))+"</p>")
     if validation:
         content.append("<h2>功能与平台验证</h2>")
-        content.append(table(("平台","CTest","ASan / UBSan","TSan","跨平台生成一致性"),
+        content.append(table(("平台","CTest","ASan / UBSan","TSan","跨平台生成一致性（参考）"),
                              [(validation["platform"],validation["tests_passed"],validation["asan_ubsan"],validation["tsan"],validation["cross_platform_generator"])]))
     if pilots:
-        content.append("<h2>同款模型试跑</h2>")
+        content.append("<h2>可选试跑记录（不参与发布关卡）</h2>")
         content.append("<p>预检状态："+html.escape(pilots["status"])+"；目标 OpenCode "+html.escape(pilots["expected"]["tool_version"])+
                        "，本机 "+html.escape(pilots.get("actual_tool_version","不可用"))+"。已启动试跑 "+str(len(pilots["trials"]))+" 次。</p>")
         if pilots.get("reason"):content.append("<pre>"+html.escape(pilots["reason"])+"</pre>")

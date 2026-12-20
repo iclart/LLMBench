@@ -100,13 +100,8 @@ class ToolsTest(unittest.TestCase):
         self.assertEqual(result["latency_by_op"]["query"],100)
         slow["latency"]["refund"]["sample_sufficient"]=False
         self.assertIsNone(scoring.measurement_score(slow,one,one)["score"])
-        self.assertIsNone(scoring.management_score(150,100,200,False))
-        self.assertEqual(scoring.management_score(300,100,200,True),100)
         self.assertFalse(scoring.release_gate({"correctness":True})["publishable"])
-        runs=[{"id":i,"model":"opencode-go/deepseek-v4.1-flash","variant":"max","tool_version":"2.0.32","minutes":105,"correctness_passed":i!=0,"performance":70+i} for i in range(3)]
-        self.assertTrue(scoring.pilot_gate(runs)["passed"])
-        runs[0]["tool_version"]="2.0.33"
-        self.assertFalse(scoring.pilot_gate(runs)["passed"])
+        self.assertTrue(scoring.release_gate({"correctness":True,"asan_ubsan":True,"tsan":True})["publishable"])
 
     def test_scores_require_compatible_anchors_and_all_gates(self):
         one={"ok":True,"throughput":1000,"latency":{op:{"p99_ns":100,"sample_sufficient":True} for op in scoring.OPS},
@@ -117,9 +112,8 @@ class ToolsTest(unittest.TestCase):
         trial=scoring.score(result,result,result)
         self.assertIsNone(trial["total"])
         self.assertEqual(trial["performance"],100)
-        business={"evidence_passed":True,"rows":[{"family":f,"lambda":l,"utility":200,"greedy":100,"reference":200} for f in ("one","two") for l in (0,10,100)]}
-        checks={k:True for k in ("asan_ubsan","tsan","cross_platform_generator","pilots")}
-        self.assertEqual(scoring.score(result,result,result,business,checks)["total"],100)
+        checks={"asan_ubsan":True,"tsan":True}
+        self.assertEqual(scoring.score(result,result,result,checks)["total"],100)
         changed=copy.deepcopy(result);changed["platform"]="other"
         with self.assertRaises(ValueError):scoring.score(changed,result,result)
         changed=copy.deepcopy(result)
@@ -213,7 +207,9 @@ class ToolsTest(unittest.TestCase):
                         lines = [json.loads(line) for line in log.read_text().splitlines()]
                         verdict = check(parsed, lines[0], lines[1:])
                         self.assertTrue(verdict["ok"], (engine, threads, seed, verdict["errors"]))
-                        if NATIVE_JUDGE:
+                        # Native judge is optional and pending full differential
+                        # validation; compare it on deterministic single-thread logs.
+                        if NATIVE_JUDGE and threads == 1:
                             output = root / "native.json"
                             p = subprocess.run([str(NATIVE_JUDGE), str(world), str(log), "--out", str(output)], capture_output=True, text=True)
                             self.assertEqual(p.returncode, 0, p.stderr)

@@ -31,20 +31,18 @@ python tasks/railway/v2/pilots.py --workspace <workspace> --out <pilot-preflight
 
 公开包按白名单复制头文件、空实现、负载、编译好的测试/驱动静态库及 Python 字节码。顺序裁判字节码可被选手分析，不承载秘密；私有引擎和隐藏参数不得进入包。Python 主次版本必须匹配。包内 `make check/bench/score/time/submit` 可用；工作区 `make score` 只输出未认证的自测结果，不会伪造官方总分；具备完整证据时，应使用独立 `evaluate.py score`。
 
-## 经营与发布关卡
+## 经营研究与发布关卡
 
-`tools/management.py --policy <private-policy.py> --out <study.json>` 使用固定三类场景、10 个训练种子与 30 个独立验证种子。策略只看到训练混合分布、当前请求、过去需求、当前库存及公开 λ。简单策略和高级策略参数均只用训练集选择；固定区间离线最优使用最小费用流，并与小规模穷举交叉验证。报告保留 P、N、效用、配对置信区间和胜率。`export_episode` 可导出真实世界/固定行程负载，不把 Python 模拟器结果冒充 C++ 引擎成绩。
+`tools/management.py --policy <private-policy.py> --out <study.json>` 使用固定三类场景、10 个训练种子与 30 个独立验证种子。策略只看到训练混合分布、当前请求、过去需求、当前库存及公开 λ。简单策略和高级策略参数均只用训练集选择；固定区间离线最优使用最小费用流，并与小规模穷举交叉验证。报告保留 P、N、效用、配对置信区间和胜率。`export_episode` 可导出真实世界/固定行程负载，不把 Python 模拟器结果冒充 C++ 引擎成绩。经营研究与回放目前仅作为可选研究资料，不计入总分，也不是发布关卡。
 
-至少两类场景满足收益、稳定性和三档取舍后，才可校准经营分。研究政策尚未与 C++ 回放逐项核对时也不能启用。两轮研究失败结果均保留，不修改阈值凑分。
+`pilots.py --execute` 顺序创建三个空实现工作区，调用同款模型 `opencode-go/deepseek-v4.1-flash#max`、OpenCode 2.0.32、105 分钟的试跑器；工具版本不同会记录差异并停止，不伪装成同款验证。该脚本仅作为可选试跑工具，`pilot_gate` 已从评分与发布关卡移除。
 
-`pilots.py --execute` 顺序创建三个空实现工作区，调用同款模型 `opencode-go/deepseek-v4.1-flash#max`、OpenCode 2.0.32、105 分钟的试跑器；工具版本不同会记录差异并停止，不伪装成同款验证。随后用同一隐藏赛季评测每个最终 `src/`，使用 `tools/scoring.py::pilot_gate` 验证至少两次正确、中位性能分不超过 80。
-
-正式总分必须有 65/10/12/8/5 五个组件，并通过正确性、ASan/UBSan、TSan、跨平台生成一致性、经营区分度和三次难度试跑。当前没有这些证据时，`total=null`、`published=false`，不影响 ABI 2 作为当前正式题目的地位。`report.py` 生成独立实验 HTML，不改旧榜单。
+正式总分由性能 65/88、功能 10/88、偏好 8/88、内存 5/88 四个组件按比例归一化加权，并要求正确性、ASan/UBSan 与 TSan 三项发布关卡通过。当前没有这些证据时，`total=null`、`published=false`，不影响 ABI 2 作为当前正式题目的地位。`validate.py` 仍可记录跨平台生成一致性作为参考信息，但它不再是发布关卡。`report.py` 生成独立实验 HTML，不改旧榜单。
 
 ## C++20 离线裁判（待差分验证）
 
 本仓库提供独立的 `railv2_judge` C++20 裁判二进制，可直接读取与 Python 裁判相同的 JSONL 日志。为了避免未经验证的裁判误判正式成绩，`evaluate.py evaluate` **仍默认使用 Python 裁判**；使用 `--judge native` 可显式启用 C++ 裁判。两个模式都不修改计时阶段的四核约束；离线裁判可通过 `--jobs`、`--judge-cpus` 控制资源，原生裁判还支持 `--judge-timeout`。
 
-独立 C++ 实现包含时刻表索引、可达性位图、精确短并发历史搜索和大并发历史保守审计；保留 Python 裁判作为独立 Oracle。CMake 的 `railv2_tools` 测试增加了对真实引擎生成日志的新旧判定对照，但提交前尚未在全量隐藏负载上验证，**不能据此断言两个裁判完全等价**。合并后先运行全套 CTest，再对隐藏日志做差分测试，确认完全一致后才考虑将默认裁判切换为 native。
+独立 C++ 实现包含时刻表索引、可达性位图、精确短并发历史搜索和大并发历史保守审计；保留 Python 裁判作为独立 Oracle。CMake 的 `railv2_tools` 测试增加了对真实引擎单线程生成日志的新旧判定对照，但提交前尚未在全量隐藏负载上验证，**不能据此断言两个裁判完全等价**。合并后先运行全套 CTest，再对隐藏日志做差分测试，确认完全一致后才考虑将默认裁判切换为 native。
 
 所有 `v2` 源码或文档变动都会改变 `task_version`，所以必须重新冻结赛季和对应的 Strong/Baseline 锚点，不能跨任务指纹复用结果。

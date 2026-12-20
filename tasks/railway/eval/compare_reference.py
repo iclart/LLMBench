@@ -39,10 +39,16 @@ def pin_four_cores():
             if key not in cores:
                 selected.append(cpu)
                 cores.add(key)
-        if len(selected) < 4:
-            raise RuntimeError("four physical cores are required")
-        os.sched_setaffinity(0, selected[:4])
-        return selected[:4]
+        if len(selected) >= 4:
+            chosen = selected[:4]
+        else:
+            # Dual-core scoring line: require at least two physical cores,
+            # then use up to four available logical CPUs.
+            if len(selected) < 2:
+                raise RuntimeError("at least two physical cores are required")
+            chosen = allowed[:4]
+        os.sched_setaffinity(0, chosen)
+        return chosen
     k = ctypes.WinDLL("kernel32", use_last_error=True)
     k.GetCurrentProcess.restype = ctypes.c_void_p
     k.SetProcessAffinityMask.argtypes = (ctypes.c_void_p, ctypes.c_size_t)

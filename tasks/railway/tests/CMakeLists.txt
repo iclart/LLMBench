@@ -88,15 +88,12 @@ add_test(NAME rail_func_stub COMMAND railrun_stub func ${DATA}/pub.world ${DATA}
 set_tests_properties(rail_func_stub PROPERTIES FIXTURES_REQUIRED rail_func WILL_FAIL TRUE)
 
 # ---- concurrent harness + judge
-# Smaller workloads for railbench runs; reference answers from the baseline,
-# which itself is cross-checked against the oracle above.
+# Reference answers from the baseline, which itself is cross-checked against
+# the oracle above. Keep 20k intents even in TSan builds so multi-leg failure
+# mutants are still exercised under contention.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(JUDGE_CASE ${CMAKE_CURRENT_SOURCE_DIR}/judge_case.py)
-if(RAIL_SLOW_BUILD)
-  set(SMALL_INTENTS 4000)
-else()
-  set(SMALL_INTENTS 20000)
-endif()
+set(SMALL_INTENTS 20000)
 foreach(s IN LISTS SCENARIOS)
   add_test(NAME rail_gen_small_${s}
            COMMAND railgen load ${DATA}/pub.world ${CFG}/${s}.cfg 3 ${DATA}/small_${s}.load

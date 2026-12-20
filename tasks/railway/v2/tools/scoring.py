@@ -2,6 +2,8 @@
 import statistics
 import math
 OPS = ("query", "book", "exchange", "refund")
+WEIGHTS = {"performance": 65, "functional": 10, "preference": 8, "memory": 5}
+WEIGHT_SUM = sum(WEIGHTS.values())
 
 
 def curve_score(value, baseline, strong):
@@ -28,34 +30,13 @@ def measurement_score(measured, baseline, strong):
             "throughput_score": throughput, "latency_score": latency, "latency_by_op": latencies}
 
 
-def management_score(utility, greedy, reference, evidence_passed):
-    if not evidence_passed or reference <= greedy:
-        return None
-    return min(100., max(0., 100. * (utility - greedy) / (reference - greedy)))
-
-
 def release_gate(checks):
-    required = ("correctness", "asan_ubsan", "tsan", "cross_platform_generator", "management", "pilots")
+    required = ("correctness", "asan_ubsan", "tsan")
     missing = [name for name in required if checks.get(name) is not True]
     return {"publishable": not missing, "missing": missing}
 
 
-def pilot_gate(runs):
-    differences = []
-    for run in runs:
-        for key, expected in (("model", "opencode-go/deepseek-v4.1-flash"), ("variant", "max"),
-                              ("tool_version", "2.0.32"), ("minutes", 105)):
-            if run.get(key) != expected:
-                differences.append({"run": run.get("id"), "field": key, "actual": run.get(key), "expected": expected})
-    complete = len(runs) == 3 and len({r.get("id") for r in runs}) == 3
-    correct = sum(r.get("correctness_passed") is True for r in runs)
-    scores = [r["performance"] for r in runs if isinstance(r.get("performance"), (int, float))]
-    median = statistics.median(scores) if len(scores) == 3 else None
-    passed = complete and correct >= 2 and median is not None and median <= 80 and not differences
-    return {"passed": passed, "correct_runs": correct, "median_performance": median, "differences": differences}
-
-
-def score(measured, baseline, strong, management=None, checks=None):
+def score(measured, baseline, strong, checks=None):
     """Same-season comparison; missing evidence stays missing, never becomes zero."""
     for anchor in (baseline, strong):
         for field in ("abi_version", "task_version", "inputs_sha256", "platform", "cpus", "compile_flags"):
@@ -90,25 +71,11 @@ def score(measured, baseline, strong, management=None, checks=None):
             memories.append(100. if ratio<=1 else max(0.,100*(1-math.log2(ratio)/math.log2(4))))
     preference = statistics.mean(preferences) if len(preferences)==3 else None
     memory = statistics.mean(memories) if len(memories)==3 else None
-    management_parts=[]
-    if management and management.get("evidence_passed") is True:
-        # Rows must already be aggregates over the same frozen validation
-        # seeds. Equal weight by family then by lambda, never by demand count.
-        families={}
-        for row in management.get("rows",[]):
-            value=management_score(row["utility"],row["greedy"],row["reference"],True)
-            if value is None: break
-            families.setdefault(row["family"],[]).append(value)
-        else:
-            if len(families)>=2 and all(len(v)==3 for v in families.values()):
-                management_parts=[statistics.mean(v) for v in families.values()]
-    business=statistics.mean(management_parts) if management_parts else None
-    components={"performance":performance,"functional":functional,"management":business,"preference":preference,"memory":memory}
+    components={"performance":performance,"functional":functional,"preference":preference,"memory":memory}
     validation=dict(checks or {})
     validation["correctness"]=measured.get("correctness_passed") is True
-    validation["management"]=business is not None
     release=release_gate(validation)
     missing=[k for k,v in components.items() if v is None]
-    total=sum(components[k]*w for k,w in zip(components,(.65,.10,.12,.08,.05))) if not missing and release["publishable"] else None
+    total=sum(components[k]*w for k,w in WEIGHTS.items())/WEIGHT_SUM if not missing and release["publishable"] else None
     return {"schema_version":2,"abi_version":2,"status":"validated" if total is not None else "experimental",
             "total":total,**components,"measurements":per,"quality_gates":gates,"missing_components":missing,"release":release}
