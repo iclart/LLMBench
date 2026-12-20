@@ -37,7 +37,7 @@ python tasks/railway/v2/pilots.py --workspace <workspace> --out <pilot-preflight
 
 `pilots.py --execute` 顺序创建三个空实现工作区，调用同款模型 `opencode-go/deepseek-v4.1-flash#max`、OpenCode 2.0.32、105 分钟的试跑器；工具版本不同会记录差异并停止，不伪装成同款验证。该脚本仅作为可选试跑工具，`pilot_gate` 已从评分与发布关卡移除。
 
-正式总分由性能 65/88、功能 10/88、偏好 8/88、内存 5/88 四个组件按比例归一化加权，并要求正确性、ASan/UBSan 与 TSan 三项发布关卡通过。当前没有这些证据时，`total=null`、`published=false`，不影响 ABI 2 作为当前正式题目的地位。`validate.py` 仍可记录跨平台生成一致性作为参考信息，但它不再是发布关卡。`report.py` 生成独立实验 HTML，不改旧榜单。
+正式总分由性能 72%、功能 10%、偏好 10%、内存 8% 四个组件加权（总和 100%），并要求正确性、ASan/UBSan 与 TSan 三项发布关卡通过。当前没有这些证据时，`total=null`、`published=false`，不影响 ABI 2 作为当前正式题目的地位。`validate.py` 仍可记录跨平台生成一致性作为参考信息，但它不再是发布关卡。`report.py` 生成独立实验 HTML，不改旧榜单。
 
 ## C++20 离线裁判（待差分验证）
 

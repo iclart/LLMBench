@@ -92,6 +92,7 @@ class ToolsTest(unittest.TestCase):
         self.assertGreater(multi,10)
 
     def test_four_latency_scores_and_publication_guards(self):
+        self.assertEqual(sum(scoring.WEIGHTS.values()), 100)
         one={"throughput":1000,"latency":{op:{"p99_ns":100,"sample_sufficient":True} for op in scoring.OPS}}
         self.assertAlmostEqual(scoring.measurement_score(one,one,one)["score"],100)
         slow=copy.deepcopy(one);slow["latency"]["exchange"]["p99_ns"]=400

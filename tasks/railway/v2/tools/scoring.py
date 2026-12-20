@@ -2,7 +2,7 @@
 import statistics
 import math
 OPS = ("query", "book", "exchange", "refund")
-WEIGHTS = {"performance": 65, "functional": 10, "preference": 8, "memory": 5}
+WEIGHTS = {"performance": 72, "functional": 10, "preference": 10, "memory": 8}
 WEIGHT_SUM = sum(WEIGHTS.values())
 
 
