@@ -295,8 +295,8 @@ AuditResult audit(const Model& initial,const vector<const Event*>& events){
  return {move(final),move(errors),{int(selected.size()),livebefore-dying.size()+lifetimes.size()}};
 }
 
-struct Header{int threads=0,calls=0;uint64_t init_ns=0,main_ns=0;};
-Header readheader(const J& j){return {I(j["threads"]),I(j["calls"]),j["init_ns"].u64(),j["main_ns"].u64()};}
+struct Header{int schema=0,abi=0,threads=0,calls=0;uint64_t init_ns=0,main_ns=0;};
+Header readheader(const J& j){return {I(j["schema_version"]),I(j["abi_version"]),I(j["threads"]),I(j["calls"]),j["init_ns"].u64(),j["main_ns"].u64()};}
 
 struct Verdict{
  bool ok=false;vector<Error> errors;int exact=0,unresolved=0;vector<Coverage> coverage;
@@ -374,7 +374,7 @@ optional<Model> linearize(const Model& initial,const vector<const Event*>& event
 int64_t percentile(vector<int64_t> v,double p){if(v.empty())return -1;const size_t k=max(size_t(1),size_t(ceil(v.size()*p)))-1;nth_element(v.begin(),v.begin()+k,v.end());return v[k];}
 
 Verdict check(const World& world,const Header& h,const vector<Event>& events){
- if(h.calls!=int(events.size())||h.threads<1||h.threads>256)throw runtime_error("invalid ABI 2 log header/count");
+ if(h.schema!=2||h.abi!=2||h.calls!=int(events.size())||h.threads<1||h.threads>256)throw runtime_error("invalid ABI 2 log header/count");
  vector<unsigned char> seen(events.size(),0);
  for(const auto& e:events){
   if(e.idx<0||size_t(e.idx)>=events.size()||seen[e.idx]++)throw runtime_error("missing/duplicate event index");
