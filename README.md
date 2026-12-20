@@ -33,6 +33,6 @@ ctest --test-dir build --output-on-failure
 
 ## 历史版：ABI 1
 
-ABI 1 保留在 [`tasks/railway/TASK.md`](tasks/railway/TASK.md) 和 [旧 Agent 指南](tasks/railway/agent/README.md) 中，旧赛季评测入口为 `tasks/railway/eval/railway_eval.py`。旧接口、成绩和参考锚点**不与 ABI 2 互通**。设计沿革见 [ABI 1 设计文档](docs/DESIGN.md)。
+ABI 1 保留在 [`tasks/railway/TASK.md`](tasks/railway/TASK.md) 和 [旧 Agent 指南](tasks/railway/agent/README.md) 中，旧赛季评测入口为 `tasks/railway/eval/railway_eval.py`。旧接口、成绩和参考锚点**不与 ABI 2 互通**。
 
 完整的版本、命令与结果边界见 [`docs/VERSIONS.md`](docs/VERSIONS.md)。

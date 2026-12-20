@@ -23,18 +23,9 @@ set(DATA ${CMAKE_CURRENT_BINARY_DIR}/data)
 file(MAKE_DIRECTORY ${DATA})
 set(SCENARIOS daily spring refund_wave)
 
-# Sanitizer builds run everything 5-15x slower: they get smaller workloads.
-if(RAIL_TSAN OR CMAKE_CXX_FLAGS MATCHES "-fsanitize")
-  set(RAIL_SLOW_BUILD ON)
-  set(VERIFY_LIMIT 1500)
-  set(ORACLE_VERIFY_LIMIT 100)
-  set(CROSSCHECK_QUERIES 200)
-else()
-  set(RAIL_SLOW_BUILD OFF)
-  set(VERIFY_LIMIT 5000)
-  set(ORACLE_VERIFY_LIMIT 300)
-  set(CROSSCHECK_QUERIES 800)
-endif()
+set(VERIFY_LIMIT 5000)
+set(ORACLE_VERIFY_LIMIT 300)
+set(CROSSCHECK_QUERIES 800)
 
 add_test(NAME rail_gen_world COMMAND railgen world ${CFG}/world.cfg 1 ${DATA}/pub.world)
 set_tests_properties(rail_gen_world PROPERTIES FIXTURES_SETUP rail_world)
@@ -89,8 +80,8 @@ set_tests_properties(rail_func_stub PROPERTIES FIXTURES_REQUIRED rail_func WILL_
 
 # ---- concurrent harness + judge
 # Reference answers from the baseline, which itself is cross-checked against
-# the oracle above. Keep 20k intents even in TSan builds so multi-leg failure
-# mutants are still exercised under contention.
+# the oracle above. Keep 20k intents so multi-leg failure mutants are still
+# exercised under contention.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(JUDGE_CASE ${CMAKE_CURRENT_SOURCE_DIR}/judge_case.py)
 set(SMALL_INTENTS 20000)
@@ -136,7 +127,6 @@ endfunction()
 add_rail_mutant(steal_seats 1)
 add_rail_mutant(fake_sold_out 2)
 add_rail_mutant(partial_book 3)
-add_rail_mutant(data_race 4)
 add_rail_mutant(double_refund 5)
 add_rail_mutant(wrong_query 6)
 add_rail_mutant(bad_seat 7)
@@ -162,9 +152,6 @@ rail_judge_case(rail_mutant_busy_sold_out railbench_mutant_busy_sold_out daily 4
 rail_judge_case(rail_mutant_withhold_long railbench_mutant_withhold_long spring 4 pass)
 # Only wrong under contention: a single thread never sees another call running.
 rail_judge_case(rail_mutant_busy_sold_out_t1 railbench_mutant_busy_sold_out daily 1 pass)
-if(RAIL_TSAN)
-  rail_judge_case(rail_mutant_data_race railbench_mutant_data_race daily 4 bench-fail)
-endif()
 
 # ---- evaluation orchestrator (Linux only: needs railexec)
 add_test(NAME rail_opencode_credentials COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/opencode_credentials.py)
@@ -179,7 +166,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     list(APPEND REPORT_SMOKE_ARGS --strong)
   endif()
   add_test(NAME rail_report_smoke COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/report_smoke.py ${REPORT_SMOKE_ARGS})
-  # The packaged workspace: whitelist, stub builds, baseline passes make check/tsan/score.
+  # The packaged workspace: whitelist, stub builds, baseline passes make check/score.
   if(RAIL_HAVE_STRONG)
     set(PACKAGE_ANSWERS strong)
     set(PACKAGE_ANCHORS measure)

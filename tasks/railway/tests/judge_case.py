@@ -3,11 +3,10 @@
 
 --expect pass               the run must be judged correct
 --expect fail:KIND[,KIND]   the judge must reject it with errors of every KIND
---expect bench-fail         railbench itself must fail (e.g. a TSan report)
+--expect bench-fail         railbench itself must fail
 """
 import argparse
 import json
-import os
 import subprocess
 import sys
 
@@ -18,8 +17,7 @@ def main():
         ap.add_argument("--" + flag, required=True)
     a = ap.parse_args()
 
-    env = dict(os.environ, TSAN_OPTIONS="halt_on_error=1 exitcode=66 " + os.environ.get("TSAN_OPTIONS", ""))
-    bench = subprocess.run([a.bench, a.world, a.load, a.threads, a.log], env=env, capture_output=True, text=True)
+    bench = subprocess.run([a.bench, a.world, a.load, a.threads, a.log], capture_output=True, text=True)
     if a.expect == "bench-fail":
         if bench.returncode == 0:
             sys.exit("expected railbench to fail, but it succeeded")

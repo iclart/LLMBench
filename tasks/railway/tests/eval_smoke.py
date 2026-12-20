@@ -31,7 +31,7 @@ def main():
     work = Path(a.work)
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
-    ev = [sys.executable, str(TASK / "eval/railway_eval.py"), "--build", a.build, "--sandbox", "none"]
+    ev = [sys.executable, str(TASK / "eval/railway_eval.py"), "--build", a.build]
     engine = "strong" if a.strong else "baseline"
 
     def run(*args, expect_ok=True):

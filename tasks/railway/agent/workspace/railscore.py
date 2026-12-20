@@ -8,8 +8,8 @@ run with bin/railjudge, and scores everything with the official formula
 machine when the workspace was packaged.
 
 It is an estimate: the official evaluation uses hidden workloads of the
-same kind, 1, 4 and 16 threads, the median of repeated runs, a sandbox,
-a memory limit and a TSan check (`make tsan`).
+same kind, 1, 4 and 16 threads, the median of repeated runs and a memory
+limit.
 """
 import json
 import os

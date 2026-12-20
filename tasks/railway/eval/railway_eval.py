@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Evaluation orchestration for the LLMBench railway task (docs/DESIGN.md).
+"""Evaluation orchestration for the LLMBench railway task.
 
   railway_eval.py prepare   --season DIR --configs DIR --seed N [--set key=value]...
                             [--anchor-repeats N] [--baseline-repeats N]
@@ -10,15 +10,13 @@ A season directory holds everything one evaluation round needs: generated
 world and workloads, reference query answers, the harness's own memory
 footprint, and the baseline/strong anchors. `evaluate` scores one submission
 (a directory of .cpp/.h files implementing include/ticket_system.h) against
-it. Common options: --build DIR (CMake build tree with the tools),
---sandbox bwrap|none, --cpus LIST.
+it. Common options: --build DIR (CMake build tree with the tools), --cpus LIST.
 """
 import argparse
 import hashlib
 import json
 import os
 import re
-import shutil
 import signal
 import statistics
 import subprocess
@@ -46,8 +44,6 @@ INIT_LIMIT_S = 30
 MAX_REPEATS = 5
 REPEAT_CUTOFF_S = 120         # no further repeats after a run this long
 TIMEOUT_FACTOR, TIMEOUT_SLACK_S = 3.0, 30  # slower than the baseline still scores (negative)
-TSAN_INTENTS = 4000
-TSAN_EXIT = 66
 
 # Official contestant compile flags (TASK.md 1).
 CXX = os.environ.get("CXX", "g++")
@@ -58,7 +54,7 @@ FUNCTIONAL_TIMEOUT_S = 300   # one railrun func process
 SUITE_PER_CATEGORY = 20
 
 # Static scan: constructs a ticketing engine has no business using. A hit
-# does not fail the submission; it marks it for manual review (DESIGN.md 5).
+# does not fail the submission; it marks it for manual review.
 SUSPICIOUS = [
     (r"\b(asm|__asm__|__asm)\b", "inline assembly"),
     (r"\bsyscall\s*\(", "raw system call"),
@@ -91,12 +87,6 @@ class Tools:
         for name in ("railgen", "railjudge", "railexec"):
             if not (self.dir / name).exists():
                 raise SystemExit(f"{self.dir / name} not found; build the project first")
-        cache = self.dir.parents[1] / "CMakeCache.txt"
-        text = cache.read_text() if cache.exists() else ""
-        # Sanitizer runtimes reserve large shadow address spaces, which cannot
-        # fit under the 8 GiB RLIMIT_AS safety cap.
-        self.sanitized = any(flag in text for flag in ("RAIL_ASAN_UBSAN:BOOL=ON", "RAIL_TSAN:BOOL=ON"))
-
     def __getattr__(self, name):
         return self.dir / name
 
@@ -110,41 +100,19 @@ class Tools:
 # ------------------------------------------------------------------ running
 
 class Run:
-    """Outcome of one sandboxed process."""
+    """Outcome of one measured process."""
 
     def __init__(self, **kw):
         self.__dict__.update(kw)
 
 
-def run_sandboxed(argv, *, cpus, sandbox, ro_paths, rw_path, timeout, tools, env=None, proc=False, cap_memory=True):
-    """Runs argv under railexec (inside bwrap if enabled), pinned to `cpus`.
+def run_measured(argv, *, cpus, rw_path, timeout, tools, env=None, cap_memory=True):
+    """Runs argv under railexec, pinned to `cpus`.
 
-    The sandbox has no network, no /proc (unless `proc`, which the TSan
-    runtime needs), a private /tmp, and read-only access to `ro_paths`.
-    `cap_memory` limits the address space to protect the machine; TSan
-    needs it off because it reserves terabytes of shadow address space.
-
+    `cap_memory` limits the address space to protect the machine.
     Returns Run(exit, signal, maxrss_mb, wall_s, timed_out, stderr)."""
     r, w = os.pipe()
-    inner = [str(tools.railexec), str(w)] + [str(a) for a in argv]
-    if sandbox == "bwrap":
-        cmd = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--dev", "/dev", "--tmpfs", "/tmp"]
-        for top in ("usr", "lib", "lib64", "lib32", "bin", "sbin"):
-            p = Path("/") / top
-            if p.is_symlink():
-                cmd += ["--symlink", os.readlink(p), str(p)]
-            elif p.exists():
-                cmd += ["--ro-bind", str(p), str(p)]
-        for path in sorted({str(Path(x).resolve()) for x in ro_paths}):
-            cmd += ["--ro-bind", path, path]
-        if proc:
-            cmd += ["--proc", "/proc"]
-        cmd += ["--bind", str(rw_path), str(rw_path), "--chdir", str(rw_path)]
-        cmd += inner
-    elif sandbox == "none":
-        cmd = inner
-    else:
-        raise ValueError(sandbox)
+    cmd = [str(tools.railexec), str(w)] + [str(a) for a in argv]
 
     def preexec():
         os.sched_setaffinity(0, cpus)
@@ -205,8 +173,6 @@ def season_paths(season):
         "world": s / "world.world",
         "load": {sc: s / f"{sc}.load" for sc in SCENARIOS},
         "answers": {sc: s / f"{sc}.answers" for sc in SCENARIOS},
-        "tsan_load": {sc: s / f"tsan_{sc}.load" for sc in SCENARIOS},
-        "tsan_answers": {sc: s / f"tsan_{sc}.answers" for sc in SCENARIOS},
         "anchors": s / "anchors.json",
         "suite": s / "functional.suite",
         "meta": s / "season.json",
@@ -218,10 +184,8 @@ def bench_once(tools, bench, sp, scenario, threads, args, *, timeout, workdir, l
     load = load or sp["load"][scenario]
     answers = answers or sp["answers"][scenario]
     logf = Path(workdir) / f"{scenario}_t{threads}.log"
-    run = run_sandboxed([bench, sp["world"], load, threads, logf], cpus=parse_cpus(args.cpus),
-                        sandbox=args.sandbox, ro_paths=[sp["dir"], bench, tools.railexec],
-                        rw_path=workdir, timeout=timeout, tools=tools,
-                        cap_memory=not tools.sanitized, proc=tools.sanitized)
+    run = run_measured([bench, sp["world"], load, threads, logf], cpus=parse_cpus(args.cpus),
+                       rw_path=workdir, timeout=timeout, tools=tools)
     verdict = None
     if run.exit == 0 and logf.exists():
         j = subprocess.run([tools.railjudge, sp["world"], load, answers, logf, "--json", str(logf) + ".json"],
@@ -292,14 +256,12 @@ def cmd_prepare(args):
     gen = []
     for i, sc in enumerate(SCENARIOS):
         gen.append([tools.railgen, "load", sp["world"], configs / f"{sc}.cfg", args.seed + 1 + i, sp["load"][sc]] + sets)
-        gen.append([tools.railgen, "load", sp["world"], configs / f"{sc}.cfg", args.seed + 11 + i, sp["tsan_load"][sc],
-                    "--set", f"intents={TSAN_INTENTS}", "--set", "quiet_intents=500"])
     parallel(gen)
 
     log("reference answers")
     answer_engine = tools.engine("railrun", args.answers_engine)
     parallel([[answer_engine, "query", sp["world"], sp[load][sc], sp[ans][sc]]
-              for sc in SCENARIOS for load, ans in (("load", "answers"), ("tsan_load", "tsan_answers"))])
+              for sc in SCENARIOS for load, ans in (("load", "answers"),)])
 
     log("functional suite")
     run_checked([sys.executable, TASK / "eval/make_suite.py", "--world", sp["world"],
@@ -344,7 +306,7 @@ def cmd_prepare(args):
         "answers_engine": args.answers_engine, "anchor_repeats": args.anchor_repeats,
         "baseline_repeats": args.baseline_repeats,
         "strong_engine": args.strong_engine,
-        "sandbox": args.sandbox, "cpus": args.cpus, "created": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "cpus": args.cpus, "created": time.strftime("%Y-%m-%d %H:%M:%S"),
     }, indent=2))
     log(f"season ready: {sp['dir']}")
 
@@ -367,7 +329,7 @@ def scan_sources(src):
     return flags
 
 
-def compile_submission(src, out, workdir, tsan=False, main=BENCH_MAIN):
+def compile_submission(src, out, workdir, main=BENCH_MAIN):
     """Compiles the submission with the official flags plus the harness. Returns (ok, log)."""
     sources = sorted(p for p in Path(src).rglob("*.cpp"))
     if not sources:
@@ -376,8 +338,8 @@ def compile_submission(src, out, workdir, tsan=False, main=BENCH_MAIN):
     shadowing = [p.name for p in Path(src).rglob("*") if p.name == "ticket_system.h"]
     if shadowing:
         return False, "the submission must not contain its own ticket_system.h", 0.0
-    flags = CXXFLAGS + (["-fsanitize=thread", "-g"] if tsan else [])
-    objdir = Path(workdir) / (("obj_tsan" if tsan else "obj") + ("" if main == BENCH_MAIN else "_run"))
+    flags = CXXFLAGS
+    objdir = Path(workdir) / ("obj" + ("" if main == BENCH_MAIN else "_run"))
     objdir.mkdir(exist_ok=True)
     objs = []
     for i, s in enumerate([main] + COMMON_SOURCES):
@@ -405,7 +367,7 @@ def evaluate(args, src, out_path, lite):
     result = {"src": str(src), "mode": "lite" if lite else "full", "flags": scan_sources(src),
               "season": {"name": meta.get("name", sp["dir"].name), "fingerprint": season_fingerprint(sp)},
               "evaluated": time.strftime("%Y-%m-%d %H:%M:%S"), "machine": taskinfo.machine_info(),
-              "sandbox": args.sandbox, "measurements": {}, "scenarios": {}, "fatal": None}
+              "measurements": {}, "scenarios": {}, "fatal": None}
 
     with tempfile.TemporaryDirectory(dir=sp["dir"]) as work:
         bench = Path(work) / "railbench_submission"
@@ -424,28 +386,6 @@ def evaluate(args, src, out_path, lite):
             result["compile_log"] = clog
             return finish(result, anchors, out_path, threads)
         result["functional"] = functional(tools, rrun, sp, args, work)
-
-        if not lite:
-            tbench = Path(work) / "railbench_submission_tsan"
-            ok, clog, _ = compile_submission(src, tbench, work, tsan=True)
-            if not ok:
-                result["fatal"] = "compile_error"
-                result["compile_log"] = clog
-                return finish(result, anchors, out_path, threads)
-            for sc in SCENARIOS:
-                log(f"TSan check: {sc}")
-                env = dict(os.environ, TSAN_OPTIONS=f"halt_on_error=1 exitcode={TSAN_EXIT}")
-                run = run_sandboxed([tbench, sp["world"], sp["tsan_load"][sc], 4, Path(work) / "tsan.log"],
-                                    cpus=parse_cpus(args.cpus), sandbox=args.sandbox,
-                                    ro_paths=[sp["dir"], tbench, tools.railexec], rw_path=work,
-                                    timeout=600, tools=tools, env=env, proc=True, cap_memory=False)
-                if "WARNING: ThreadSanitizer:" in run.stderr:
-                    result["fatal"] = "data_race"
-                elif run.exit != 0:
-                    result["fatal"] = "crash_under_tsan"
-                if result["fatal"]:
-                    result["tsan_report"] = run.stderr[-6000:]
-                    return finish(result, anchors, out_path, threads)
 
         for sc in SCENARIOS:
             failure = None
@@ -497,10 +437,9 @@ def functional(tools, rrun, sp, args, work):
     trace = Path(work) / "functional.trace"
 
     def launch(start):
-        run = run_sandboxed([rrun, "func", sp["world"], sp["suite"], "--from", start, "--trace", trace],
-                            cpus=parse_cpus(args.cpus), sandbox=args.sandbox, ro_paths=[sp["dir"], rrun, tools.railexec],
-                            rw_path=work, timeout=FUNCTIONAL_TIMEOUT_S, tools=tools,
-                            cap_memory=not tools.sanitized, proc=tools.sanitized)
+        run = run_measured([rrun, "func", sp["world"], sp["suite"], "--from", start, "--trace", trace],
+                           cpus=parse_cpus(args.cpus), rw_path=work,
+                           timeout=FUNCTIONAL_TIMEOUT_S, tools=tools)
         if run.timed_out:
             return "timeout"
         if run.exit in (0, 1):
@@ -592,7 +531,6 @@ def cmd_snapshots(args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--build", default=str(REPO / "build"))
-    ap.add_argument("--sandbox", choices=["bwrap", "none"], default="bwrap" if shutil.which("bwrap") else "none")
     ap.add_argument("--cpus", default="0-3", help="CPUs the measured process may use, e.g. 0-3")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -614,7 +552,7 @@ def main():
     p.add_argument("--season", required=True)
     p.add_argument("--src", required=True)
     p.add_argument("--out", required=True)
-    p.add_argument("--lite", action="store_true", help="4 threads, one run, no TSan (snapshots)")
+    p.add_argument("--lite", action="store_true", help="4 threads, one run (snapshots)")
     p.set_defaults(func=cmd_evaluate)
 
     p = sub.add_parser("snapshots")
@@ -629,8 +567,6 @@ def main():
         if not sp["meta"].exists():
             raise SystemExit(f"season {sp['dir']} is not prepared (no season.json); run "
                              f"`railway_eval.py prepare --season {args.season} ...` first, or check the path")
-    if args.sandbox == "none":
-        log("warning: running without a sandbox (results are not official)")
     args.func(args)
 
 

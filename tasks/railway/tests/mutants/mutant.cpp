@@ -17,7 +17,6 @@
 #define MUTANT_STEAL_SEATS 1     // oversell: frees another live order's seats to sell them again
 #define MUTANT_FAKE_SOLD_OUT 2   // false negative: every 7th book claims SoldOut without trying
 #define MUTANT_PARTIAL_BOOK 3    // non-atomic: books legs one by one and never rolls back
-#define MUTANT_DATA_RACE 4       // data race: unsynchronised call counter (TSan only)
 #define MUTANT_DOUBLE_REFUND 5   // refund: a second refund of the same order also succeeds
 #define MUTANT_WRONG_QUERY 6     // query: swaps the first two itineraries
 #define MUTANT_BAD_SEAT 7        // seat: first-class passengers sometimes get seat 'B'
@@ -36,10 +35,6 @@ namespace rail {
 TicketSystem* create_ticket_system();
 
 namespace {
-
-#if RAIL_MUTANT == MUTANT_DATA_RACE
-uint64_t racy_calls = 0;  // written by every thread without synchronisation
-#endif
 
 class Mutant final : public TicketSystem {
  public:
@@ -132,11 +127,7 @@ class Mutant final : public TicketSystem {
  private:
   // Counts calls in progress; `others` is how many were running on entry.
   struct Busy {
-    explicit Busy(Mutant& m) : m_(m), others(m.in_flight_.fetch_add(1)) {
-#if RAIL_MUTANT == MUTANT_DATA_RACE
-      ++racy_calls;
-#endif
-    }
+    explicit Busy(Mutant& m) : m_(m), others(m.in_flight_.fetch_add(1)) {}
     ~Busy() { m_.in_flight_.fetch_sub(1); }
     Mutant& m_;
     int others;

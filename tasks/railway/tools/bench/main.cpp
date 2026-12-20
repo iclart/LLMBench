@@ -305,7 +305,7 @@ int run(int argc, char** argv) {
     for (const auto& in : *phase) purchases += in.kind == IntentKind::Purchase;
 
   // Never destroyed (see ticket_system.h); kept in a static so it stays
-  // reachable and LeakSanitizer does not report the engine's memory.
+  // reachable and memory checks do not report the engine's memory.
   static rail::TicketSystem* sys = nullptr;
   sys = rail::create_ticket_system();
   BenchLog out;

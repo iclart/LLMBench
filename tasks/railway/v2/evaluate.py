@@ -103,7 +103,7 @@ def run_process(command, directory, timeout, memory_bytes):
             exit_code = -int(report[3]) if int(report[3]) else int(report[1])
             maxrss = int(report[5]) / 1024
         return {"exit": exit_code, "timed_out": timed_out, "wall_s": time.monotonic() - start,
-                "maxrss_mb": maxrss, "stderr": stderr[-4000:].decode(errors="replace"), "sandbox": "posix_resource_trial"}
+                "maxrss_mb": maxrss, "stderr": stderr[-4000:].decode(errors="replace")}
     stop = threading.Event(); peaks = []
     def monitor():
         while not stop.is_set():
@@ -123,7 +123,7 @@ def run_process(command, directory, timeout, memory_bytes):
         job.close()
     return {"exit": proc.returncode, "timed_out": timed_out, "wall_s": time.monotonic() - start,
             "maxrss_mb": max(peaks, default=0) / 2**20,
-            "stderr": stderr[-4000:].decode(errors="replace"), "sandbox": "windows_job_trial" if job else "posix_resource_trial"}
+            "stderr": stderr[-4000:].decode(errors="replace")}
 
 
 def prepare(a):

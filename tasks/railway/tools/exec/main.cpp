@@ -2,7 +2,7 @@
 //
 //   railexec <report-fd> <command> [args...]
 //
-// Meant to run inside the evaluation sandbox, where the orchestrator cannot
+// Meant to run under the evaluation orchestrator, where it cannot
 // observe the measured process directly. Writes one line to <report-fd>:
 //   exit <code> signal <sig> maxrss_kb <kb> user_s <s> sys_s <s>
 // The report fd is close-on-exec, so the measured program cannot write to it,

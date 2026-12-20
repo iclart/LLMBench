@@ -74,7 +74,7 @@
     return el("span", { class: "status" }, el("span", { class: "dot", style: `background:${color}` }), `${icon} ${label}`);
   }
   const END = { submitted: "提前交卷", deadline: "到点收卷", agent_stalled: "卡死", resume_limit: "续跑次数用尽", server_died: "服务退出" };
-  const FATAL = { data_race: "TSan 报告数据竞争", crash_under_tsan: "TSan 下崩溃", init_too_slow: "init 超过 30 秒", compile_error: "编译失败" };
+  const FATAL = { init_too_slow: "init 超过 30 秒", compile_error: "编译失败" };
 
   function section(id, title, ...kids) { return el("section", { id }, el("h2", {}, title), ...kids); }
   function card(...kids) { return el("div", { class: "card" }, ...kids); }
@@ -516,7 +516,7 @@
       .map(([id, t]) => el("a", { href: "#" + id }, t))));
 
     if (!groups.length) app.append(el("div", { class: "banner info" }, el("strong", {}, "还没有正式运行。"),
-      `正式运行需要：正式模式（--strict）、时限 ${DATA.standard_minutes} 分钟、用本赛季评分、任务包和提示词版本与赛季一致。其他运行列在“其他运行”里。`));
+      `正式运行需要：时限 ${DATA.standard_minutes} 分钟、用本赛季评分、任务包和提示词版本与赛季一致。其他运行列在“其他运行”里。`));
 
     app.append(section("board", "排行",
       note(`点 = 平均分，横线 = 最差到最好，短竖线 = 每次运行（空心表示该次有场景判错、崩溃或超内存，这些场景的性能记 −100）。总分 = 性能 65% + 功能 10% + 周转量 12% + 偏好 8% + 内存 5%；和强参考完全一样的实现得 ${fmt(DATA.ref_total)} 分，可以超过 100，也可以是负分（比基线慢、超时或判错）。`),
@@ -569,7 +569,7 @@
       x: { min: 0, max: DATA.standard_minutes, fmt: (v) => `${v}`, label: "分钟", unit: " 分钟" }, y: { min: Math.min(0, ...groups.flatMap((g) => g.curve.map((p) => p[1]))), label: "平均分", fmt: (v) => compact(v) },
       refs: [{ y: DATA.ref_total, label: "强参考" }], height: 280, fmtTip: (s, p) => fmt(p[1]),
       table: { headers: ["分钟", ...groups.map((g) => g.label)], rows: (groups[0]?.curve || []).map((p, i) => [p[0], ...groups.map((g) => fmt(g.curve[i][1]))]) },
-    }), note("每个参赛单位各次运行在同一时刻的快照得分取平均。中间快照用精简评测（只测 4 线程、不跑 TSan），最后一张是完整评测，两者不完全可比。"))));
+    }), note("每个参赛单位各次运行在同一时刻的快照得分取平均。中间快照用精简评测（只测 4 线程），最后一张是完整评测，两者不完全可比。"))));
 
     const others = DATA.others;
     const cat = { nonstandard: "非标准运行", reference: "参考实现", unscored: "未评分" };
@@ -585,7 +585,7 @@
       el("div", { class: "tiles" },
         tile("车站", fmtInt(w.stations)), tile("线路", fmtInt(w.lines)), tile("车次", fmtInt(w.trains)),
         ...Object.entries(S.intents || {}).map(([k, v]) => tile(`${SCEN[k] || k} 意图数`, compact(v)))),
-      el("p", { class: "note" }, `评测机：${mach.cpu || "–"}，${mach.logical_cpus || "–"} 个逻辑核；${mach.distro || mach.os || "–"}；${mach.compiler || "–"}；沙箱 ${S.sandbox || "–"}；测量用 CPU ${S.cpus || "–"}；任务版本 ${S.task_version || "–"}。`),
+      el("p", { class: "note" }, `评测机：${mach.cpu || "–"}，${mach.logical_cpus || "–"} 个逻辑核；${mach.distro || mach.os || "–"}；${mach.compiler || "–"}；测量用 CPU ${S.cpus || "–"}；任务版本 ${S.task_version || "–"}。`),
       el("h3", {}, "锚点"),
       table([{ label: "测量" }, { label: "基线吞吐", num: true }, { label: "基线查询 p99", num: true }, { label: "基线订票 p99", num: true }, { label: "基线用时", num: true },
         { label: "强参考吞吐", num: true }, { label: "强参考查询 p99", num: true }, { label: "强参考订票 p99", num: true }],
@@ -599,7 +599,7 @@
     const R = DATA.run, F = R.final, A = DATA.activity, color = slotVar(R.slot || 1);
     app.append(el("header", { class: "top" },
       el("div", {}, el("div", { class: "sub" }, el("a", { href: DATA.index }, `← 赛季 ${DATA.season.name}`)),
-        el("h1", {}, R.label), el("div", { class: "sub" }, `${R.dir} · ${R.manual ? "人工 · " : ""}${R.mode === "strict" ? "正式模式" : R.mode === "trial" ? "试跑模式" : R.mode || ""} · 开始于 ${R.start || "–"}`)),
+        el("h1", {}, R.label), el("div", { class: "sub" }, `${R.dir} · ${R.manual ? "人工 · " : ""}开始于 ${R.start || "–"}`)),
       el("div", { class: "spacer" }), themeButton()));
     const toc = [["overview", "概览"], ["curve", "得分曲线"], ["measure", "测量"], ["dist", "延迟与吞吐"], ["correct", "正确性"], ["activity", "Agent 活动"], ["code", "代码"], ["transcript", "会话记录"]];
     app.append(el("nav", { class: "toc" }, toc.map(([id, t]) => el("a", { href: "#" + id }, t))));
@@ -637,7 +637,7 @@
       y: { min: Math.min(0, ...curve.map((p) => p.total)), label: "总分" }, refs: [{ y: DATA.ref_total, label: "强参考" }], vlines, height: 240, legend: false,
       fmtTip: (s, p) => `${fmt(p[1])}（${p[2].name}，${p[2].mode === "full" ? "完整评测" : "精简评测"}）`,
       table: { headers: ["快照", "分钟", "总分", "评测"], rows: curve.map((p) => [p.name, fmt(p.t), fmt(p.total), p.mode]) },
-    }) : note("没有评分结果"), note("实心点 = 完整评测，空心点 = 精简评测（只测 4 线程、不跑 TSan），两者不完全可比。竖线是时间提醒、续跑和交卷 / 收卷。"));
+    }) : note("没有评分结果"), note("实心点 = 完整评测，空心点 = 精简评测（只测 4 线程），两者不完全可比。竖线是时间提醒、续跑和交卷 / 收卷。"));
     const checks = A?.checks || [];
     let checkCard = null;
     if (checks.length) {
@@ -712,7 +712,7 @@
           s.failure ? el("span", { style: "color:var(--st-crit)" }, "✗ " + s.failure) : (F.fatal ? "–" : el("span", {}, "✓ 通过")),
           s.error_counts ? Object.entries(s.error_counts).map(([k, v]) => `${k}×${v}`).join("，") : "–"] }))));
       for (const s of C.scenarios) if (s.errors?.length) corr.append(lazyDetails(`${SCEN[s.scenario]}：前 ${s.errors.length} 条错误`, () => el("pre", { class: "out" }, s.errors.join("\n"))));
-      for (const [k, v] of Object.entries(C.logs)) corr.append(lazyDetails(k === "compile_log" ? "编译输出" : k === "tsan_report" ? "TSan 报告" : k, () => el("pre", { class: "out" }, v)));
+      for (const [k, v] of Object.entries(C.logs)) corr.append(lazyDetails(k === "compile_log" ? "编译输出" : k, () => el("pre", { class: "out" }, v)));
       if (C.flags.length) corr.append(el("h3", {}, "静态扫描"), table([{ label: "位置" }, { label: "原因" }, { label: "代码" }],
         C.flags.map((f) => ({ data: f, cells: [`${f.file}:${f.line}`, f.reason, el("code", {}, f.text)] }))));
       const pref = card(el("h3", {}, `座位偏好（${P.threads} 线程运行的静默阶段）`), table([{ label: "场景" }, { label: "靠窗满足率", num: true }, { label: "强参考", num: true }, { label: "同行满足率", num: true }, { label: "强参考", num: true }],

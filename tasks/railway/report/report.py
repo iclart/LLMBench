@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds the HTML report of one season (docs/DESIGN.md 10).
+"""Builds the HTML report of one season.
 
   report.py --season DIR --runs PATH [PATH...] --out DIR
             [--names FILE] [--env-file FILE]... [--full-transcript]
@@ -592,7 +592,7 @@ def correctness(f):
         out.append({"scenario": sc, "failure": info.get("failure"), "error_counts": info.get("error_counts"),
                     "errors": (info.get("errors") or [])[:20]})
     logs = {}
-    for k in ("compile_log", "tsan_report"):
+    for k in ("compile_log",):
         if f.get(k):
             logs[k] = f[k][-6000:]
     for k, v in (f.get("stderr") or {}).items():
@@ -710,7 +710,7 @@ def build_index(season, runs):
         "page": "index",
         "season": {"name": season["name"], "fingerprint": season["fingerprint"], "created": meta.get("created"),
                    "task_version": meta.get("task_version"), "machine": meta.get("machine"),
-                   "sandbox": meta.get("sandbox"), "cpus": meta.get("cpus"), "world": season["world"],
+                   "cpus": meta.get("cpus"), "world": season["world"],
                    "intents": season["intents"], "anchors": anchor_rows,
                    "harness_mb": a.get("harness_mb")},
         "groups": rows,

@@ -1,4 +1,4 @@
-"""Windows process-tree lifetime for local trials, not an isolation sandbox."""
+"""Windows process-tree lifetime for local runs."""
 import ctypes
 import os
 

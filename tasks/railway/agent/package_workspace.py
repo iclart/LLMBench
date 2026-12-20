@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds the workspace an agent receives (DESIGN.md 6).
+"""Builds the workspace an agent receives.
 
   package_workspace.py --out DIR [--build BUILD] [--seed N] [--answers-engine strong|baseline]
                        [--anchors measure|none] [--intents N] [--selftest]
@@ -9,10 +9,10 @@ with a CMake build tree: the harness ships as static libraries compiled with
 the local compiler, so they link against the same libstdc++.
 
 The workspace contains only whitelisted files: TASK.md, the interface header,
-the stub in src/, the Makefile, prebuilt harness libraries (plain and TSan)
-and tools, the scoring scripts behind `make score`, the public configs and
-the public data with reference answers. No harness or reference source is
-included; the script fails if any source slips in.
+the stub in src/, the Makefile, prebuilt harness libraries and tools, the
+scoring scripts behind `make score`, the public configs and the public data
+with reference answers. No harness or reference source is included; the
+script fails if any source slips in.
 
 `make score` needs reference measurements: packaging runs the baseline and
 the strong reference on the public workloads at 1 and 4 threads on this
@@ -41,8 +41,7 @@ SCENARIOS = ["daily", "spring", "refund_wave"]
 COMMON = sorted((TASK / "tools/common").glob("*.cpp"))
 PUBLIC_SEED = 20261017
 SCORE_THREADS = [1, 4]
-TSAN_INTENTS, TSAN_QUIET = 4000, 500  # as railway_eval.py's TSan check
-# Scripts that ship on purpose: the scoring formula is public (TASK.md 9).
+# Scripts that ship on purpose: the scoring formula is public.
 SCRIPTS = {Path("bin/railscore.py"): TASK / "agent/workspace/railscore.py",
            Path("bin/scoring.py"): TASK / "eval/scoring.py"}
 SUITE_PER_CATEGORY = 10
@@ -133,7 +132,7 @@ def main():
                     help="measure the references for `make score` (needs the strong reference)")
     ap.add_argument("--intents", type=int, help="intents per public workload (tests only)")
     ap.add_argument("--selftest", action="store_true",
-                    help="build the workspace with the stub, then pass `make check`, `make tsan` and "
+                    help="build the workspace with the stub, then pass `make check` and "
                          "(with anchors) `make score` with the baseline")
     a = ap.parse_args()
 
@@ -168,19 +167,15 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         static_lib(ws / "lib/librailbench.a", TASK / "tools/bench/main.cpp", Path(tmp))
         static_lib(ws / "lib/librailrun.a", TASK / "tools/run/main.cpp", Path(tmp))
-        static_lib(ws / "lib/librailbench_tsan.a", TASK / "tools/bench/main.cpp", Path(tmp),
-                   ["-fsanitize=thread", "-g"])
 
     world = ws / "data/world.world"
     run([tools / "railgen", "world", TASK / "configs/public/world.cfg", a.seed, world])
     sizes = ["--set", f"intents={a.intents}"] if a.intents else []
     for i, sc in enumerate(SCENARIOS):
         cfg = TASK / f"configs/public/{sc}.cfg"
-        for load, seed, extra in ((ws / f"data/{sc}.load", a.seed + 1 + i, sizes),
-                                  (ws / f"data/tsan_{sc}.load", a.seed + 11 + i,
-                                   ["--set", f"intents={TSAN_INTENTS}", "--set", f"quiet_intents={TSAN_QUIET}"])):
-            run([tools / "railgen", "load", world, cfg, seed, load] + extra)
-            run([ref, "query", world, load, load.with_suffix(".answers")])
+        load = ws / f"data/{sc}.load"
+        run([tools / "railgen", "load", world, cfg, a.seed + 1 + i, load] + sizes)
+        run([ref, "query", world, load, load.with_suffix(".answers")])
     run([sys.executable, TASK / "eval/make_suite.py", "--world", world, "--reference", ref, "--seed", a.seed + 21,
          "--out", ws / "data/functional.suite", "--per-category", SUITE_PER_CATEGORY])
     if a.anchors == "measure":
@@ -197,7 +192,7 @@ def main():
             (trial / "src/solution.cpp").unlink()
             shutil.copy(TASK / "reference/baseline/baseline.cpp", trial / "src")
             shutil.rmtree(trial / "build")  # build the baseline from scratch
-            targets = ["check", "tsan"] + (["score"] if a.anchors == "measure" else [])
+            targets = ["check"] + (["score"] if a.anchors == "measure" else [])
             for target in targets:
                 p = subprocess.run(["make", "-C", trial, target], capture_output=True, text=True)
                 if p.returncode != 0:

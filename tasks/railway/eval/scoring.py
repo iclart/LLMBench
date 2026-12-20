@@ -1,4 +1,4 @@
-"""The railway task's scoring formula (TASK.md 9, docs/DESIGN.md 4).
+"""The railway task's scoring formula (TASK.md 9).
 
 Shared by the official evaluation (railway_eval.py) and the workspace's
 `make score` estimate, so both always compute the same thing. Inputs are
