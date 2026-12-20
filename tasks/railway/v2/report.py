@@ -46,7 +46,8 @@ def render(comparison=None, studies=(), evaluation=None, validation=None, pilots
         content.append("<h2>新版实现验证</h2>")
         total = evaluation.get("total")
         total_text = f"{total:.2f}" if isinstance(total, (int, float)) else "未通过发布关卡，无总分"
-        content.append("<p>任务指纹："+html.escape(evaluation["task_version"])+"；状态：实验版。正式总分："+html.escape(total_text)+"</p>")
+        status = str(evaluation.get("status", "experimental"))
+        content.append("<p>任务指纹："+html.escape(str(evaluation.get("task_version", "N/A")))+"；状态："+html.escape(status)+"。正式总分："+html.escape(total_text)+"</p>")
         content.append(table(("测量","正确性检查","吞吐 /s","查询 p99 ns","订票 p99 ns","改签 p99 ns","退票 p99 ns"),
                              ((key,value["ok"],round(value.get("throughput",0)),*[value.get("latency",{}).get(op,{}).get("p99_ns","–") for op in ("query","book","exchange","refund")])
                               for key,value in evaluation["measurements"].items())))

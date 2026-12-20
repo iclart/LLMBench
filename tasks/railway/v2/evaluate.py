@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""ABI 2 experimental preparation/evaluation. Never publishes a season.
+"""ABI 2 preparation, calibration, evaluation and scoring.
 
-Windows jobs cap commit memory and terminate child trees. Windows runs are
-local trials, not the Linux isolation/TSan validation required for release.
+Seasons are immutable once prepared. Final scores require compatible anchors
+plus correctness, ASan/UBSan and TSan checks. Windows runs are local trials;
+Linux official runs use the strict Agent runner and validated evidence.
 """
 import argparse
 import concurrent.futures
