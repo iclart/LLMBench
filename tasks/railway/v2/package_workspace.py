@@ -2,7 +2,6 @@
 """Whitelist-only ABI 2 public workspace; never copies private references."""
 import argparse
 import json
-import os
 from pathlib import Path
 import py_compile
 import shutil
@@ -35,7 +34,7 @@ def package(season, build, out):
     if found != allowed:
         raise RuntimeError("package whitelist mismatch")
     metadata = {"abi_version": 2, "task_version": manifest["task_version"], "public_seed": manifest["seed"],
-                "python_version": list(sys.version_info[:2]), "status": "primary_task",
+                "python_version": list(sys.version_info[:2]),
                 "files": {name: sha(out / name) for name in sorted(allowed)}}
     (out / ".task_version").write_text(json.dumps(metadata, indent=2))
     return metadata

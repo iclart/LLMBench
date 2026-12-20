@@ -29,7 +29,6 @@ p = repeat the prompt, s = status, h = help.
 """
 import argparse
 import json
-import os
 import select
 import shutil
 import subprocess

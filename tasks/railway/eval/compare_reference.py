@@ -15,7 +15,6 @@ import platform
 import re
 import statistics
 import subprocess
-import sys
 
 SCENARIOS = ("daily", "spring", "refund_wave")
 

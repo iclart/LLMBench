@@ -77,7 +77,7 @@ $E evaluate --season artifacts/hidden --build $B \
   --out artifacts/baseline --repeats 3 --jobs 4 --timeout 3600
 ```
 
-公开赛季需要对比时用同样命令把 `--season`/`--calibration` 换成公开路径并换成全新 `--out`。测量阶段按安静机器要求顺序执行；所有重复测完后，`evaluate` 再用 `--jobs` 并行运行默认的 Python 裁判。原始 JSONL 日志在 `result.json` 生成后可归档或清理。
+公开赛季需要对比时用同样命令把 `--season`/`--calibration` 换成公开路径并换成全新 `--out`。测量阶段按安静机器要求顺序执行；所有重复测完后，`evaluate` 再用 `--jobs` 并行运行 Python 裁判。原始 JSONL 日志在 `result.json` 生成后可归档或清理。
 
 锚点必须与待评分结果具有相同的 `abi_version`、`task_version`、`inputs_sha256`、`platform`、`cpus`、`compile_flags`；`evaluate.py score` 不兼容会直接报 `incompatible anchor`。没有私有强参考（未配置 `RAIL_V2_STRONG`）时无法形成正式对标分数。
 
@@ -146,4 +146,4 @@ $E score \
 
 `tools/model.py` 是按实际返回座位更新的独立顺序模型。少于八次调用的重叠历史穷举全部合法线性化顺序；大历史使用保守库存包络、订单守恒与静默阶段精确检查，结果中的 `unresolved_calls` 保留未证明线性化的调用数。不把保守审计通过写成完整线性化证明。
 
-仓库提供独立 C++20 裁判 `railv2_judge`，但 `evaluate.py evaluate` 默认仍使用 Python 裁判；使用 `--judge native` 可显式启用 native 裁判。`--jobs` 控制离线裁判并发，`--judge-cpus` 可控制是否在裁判阶段恢复全部 CPU（`all`/`measured`），native 裁判另有 `--judge-timeout`。时间测量阶段的核心约束不受裁判并发影响。`railv2_tools` 只在单线程日志上与 native 裁判做自动化对照，隐藏负载上的完整差分验证尚未完成，不能据此断言两个裁判完全等价；不要在没有差分证据时把默认裁判切换为 native。所有 v2 源码或文档变动都会改变 `task_version`，必须重新冻结赛季、校准、锚点和相应工作区。
+`evaluate.py evaluate` 的离线裁判使用 Python 裁判，`--jobs` 控制裁判并发；测量结束后会恢复全部可用 CPU 再进行离线判定，时间测量阶段的核心约束不受影响。所有 v2 源码或文档变动都会改变 `task_version`，必须重新冻结赛季、校准、锚点和相应工作区。

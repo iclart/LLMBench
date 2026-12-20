@@ -8,7 +8,7 @@ WEIGHT_SUM = sum(WEIGHTS.values())
 
 def curve_score(value, baseline, strong):
     # Frozen ABI 2 copy of the established square-root scale, so a future
-    # ABI 1 module edit cannot reinterpret an experimental ABI 2 season.
+    # ABI 1 module edit cannot reinterpret an ABI 2 season.
     if baseline <= 0 or strong <= 0:
         return 0.
     baseline = min(baseline, strong / 4)

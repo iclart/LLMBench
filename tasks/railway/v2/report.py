@@ -13,7 +13,7 @@ def table(headers, rows):
 
 
 def render(comparison=None, evaluation=None, comparisons=()):
-    content = ["<h1>铁路题升级 · 评测报告</h1>", "<p class=notice>实验结果不替换现版锚点，不与历史 Linux 成绩混榜。未通过发布关卡时不显示正式总分。</p>"]
+    content = ["<h1>铁路题升级 · 评测报告</h1>", "<p class=notice>实验结果不替换现版锚点，不与历史 Linux 成绩混榜。分项不完整时不显示总分。</p>"]
     for comparison in ([comparison] if comparison else [])+list(comparisons):
         gate = comparison["gate"]
         content += ["<h2>现版强参考 · "+html.escape(comparison.get("label","候选"))+"</h2>", "<p>平台："+html.escape(gate["platform"])+"；验收："+("通过" if gate["passed"] else "未通过")+"</p>"]

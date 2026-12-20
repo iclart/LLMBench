@@ -3,7 +3,7 @@
 Lifetimes use guaranteed/possible occupancy envelopes. They can prove errors
 without guessing a linearization order; they cannot prove every history.
 """
-from model import Model, OK, SOLD_OUT, INVALID, NOT_FOUND, cells
+from model import OK, SOLD_OUT, INVALID, NOT_FOUND, cells
 
 
 def audit(initial, events):

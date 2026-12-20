@@ -6,7 +6,7 @@ seasons/
 *.world
 *.load
 
-# Hidden configs live in the private submodule; never put them here (see docs/DESIGN.md).
+# Hidden configs live in the private submodule; never put them here.
 tasks/*/configs/hidden/
 
 # Editors / OS

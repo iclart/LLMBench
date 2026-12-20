@@ -237,10 +237,9 @@ void test_stub_links_against_interface() {
   CHECK(sys->refund(0) == rail::Status::NotFound);
 }
 
-// Generator output must be byte-identical on every platform. These hashes
-// were produced on Linux; CI checks them on Windows too.
-// Regenerate with `railtests --print-golden` only when a format or generator
-// change is intended.
+// Generator output must stay deterministic. These hashes were produced on
+// Linux; regenerate with `railtests --print-golden` only when a format or
+// generator change is intended.
 const uint64_t kGoldenWorld = 0x421fd668499557ccull;
 const uint64_t kGoldenLoads[] = {0xbda5cc579bf9ec5cull, 0x42a520978e1635f4ull, 0x20c41ccbf8d4c882ull};
 

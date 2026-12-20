@@ -1,6 +1,5 @@
 import argparse
 import copy
-from itertools import combinations
 import json
 from pathlib import Path
 import random
@@ -30,7 +29,6 @@ T1 1 0 3 1 440 440 2 480 482 3 520 520
 END
 """
 BINARIES = []
-NATIVE_JUDGE = None
 
 
 class ToolsTest(unittest.TestCase):
@@ -90,7 +88,7 @@ class ToolsTest(unittest.TestCase):
                 multi+=n>1
         self.assertGreater(multi,10)
 
-    def test_four_latency_scores_and_publication_guards(self):
+    def test_four_latency_scores(self):
         self.assertEqual(sum(scoring.WEIGHTS.values()), 100)
         one={"throughput":1000,"latency":{op:{"p99_ns":100,"sample_sufficient":True} for op in scoring.OPS}}
         self.assertAlmostEqual(scoring.measurement_score(one,one,one)["score"],100)
@@ -184,16 +182,6 @@ class ToolsTest(unittest.TestCase):
                         lines = [json.loads(line) for line in log.read_text().splitlines()]
                         verdict = check(parsed, lines[0], lines[1:])
                         self.assertTrue(verdict["ok"], (engine, threads, seed, verdict["errors"]))
-                        # Native judge is optional and pending full differential
-                        # validation; compare it on deterministic single-thread logs.
-                        if NATIVE_JUDGE and threads == 1:
-                            output = root / "native.json"
-                            p = subprocess.run([str(NATIVE_JUDGE), str(world), str(log), "--out", str(output)], capture_output=True, text=True)
-                            self.assertEqual(p.returncode, 0, p.stderr)
-                            native = json.loads(output.read_text())
-                            for field in ("ok", "errors", "exact_calls", "unresolved_calls",
-                                          "complete_linearizability_proof", "latency", "quiet", "quality"):
-                                self.assertEqual(native[field], verdict[field], (field, threads, seed))
                         # Repeated successful release must be caught even in a
                         # component too large for exhaustive linearization.
                         candidate = next((e for e in lines[1:] if e["op"] == "R" and e["status"] == 0), None)
@@ -209,8 +197,6 @@ class ToolsTest(unittest.TestCase):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--engine", action="append", type=Path, default=[])
-    p.add_argument("--native-judge", type=Path)
     a, rest = p.parse_known_args()
     BINARIES = [p.resolve() for p in a.engine]
-    NATIVE_JUDGE = a.native_judge.resolve() if a.native_judge else None
     unittest.main(argv=[sys.argv[0], *rest])

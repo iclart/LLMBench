@@ -30,7 +30,7 @@ main phase's booking quality from railjudge.
   gate        = a scenario whose satisfaction (purchases served) falls below
                 85% of the strong reference's scores -100 in performance and
                 0 in its other parts, like a scenario with wrong results
-  fatal       = a data race or a slow init: every measurement -100, the rest 0
+  fatal       = a slow init or compile failure: every measurement -100, the rest 0
 Transport, preference and the gate use the 1-thread measurement (its
 replay order is fixed), or the lowest thread count measured.
 """

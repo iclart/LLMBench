@@ -6,7 +6,6 @@ environment fields; missing components stay null.
 """
 import argparse
 import concurrent.futures
-import ctypes
 import hashlib
 import json
 import os
@@ -141,7 +140,7 @@ def prepare(a):
         (a.season / (scenario + ".load")).write_text(generate(world, a.seed + 1, scenario, a.count), newline="\n")
     result = {"abi_version": 2, "schema_version": 2, "task_version": task_version(), "seed": a.seed,
               "visibility": "public" if a.public else "hidden", "count": a.count,
-              "platform": platform.platform(), "status": "experimental", "published": False,
+              "platform": platform.platform(),
               "files": {p.name: sha(p) for p in a.season.iterdir() if p.is_file()}}
     (a.season / "season.json").write_text(json.dumps(result, indent=2))
     print(json.dumps(result, indent=2))
@@ -166,24 +165,6 @@ def _judge_trace(job):
         verdict = check(_judge_world, header, events)
     except (ValueError,KeyError,TypeError,IndexError,StopIteration) as error:
         verdict={"ok":False,"errors":[{"kind":"invalid_log","detail":str(error)}]}
-    verdict["process"] = process
-    return verdict
-
-
-def _judge_trace_native(binary, world, trace, process, timeout):
-    if process["exit"] or process["timed_out"]:
-        return {"ok": False, "errors": ["process failed"], "process": process}
-    output = trace.with_suffix(".native.json")
-    try:
-        completed = subprocess.run([str(binary), str(world), str(trace), "--out", str(output)],
-                                   capture_output=True, text=True, timeout=timeout)
-        if completed.returncode not in (0, 1) or not output.is_file():
-            raise RuntimeError(f"native judge failed ({completed.returncode}): {completed.stderr[-1200:]}")
-        verdict = json.loads(output.read_text())
-        if not isinstance(verdict.get("ok"), bool) or verdict["ok"] != (completed.returncode == 0):
-            raise RuntimeError("native judge returned inconsistent verdict")
-    except (subprocess.TimeoutExpired, RuntimeError, OSError, ValueError) as error:
-        verdict = {"ok": False, "errors": [{"kind": "native_judge_failure", "detail": str(error)}]}
     verdict["process"] = process
     return verdict
 
@@ -250,21 +231,13 @@ def evaluate(a):
                                       a.out, a.timeout, int((1536 + (calibration["harness_mb"][f"{scenario}/t{threads}"] if calibration else a.harness_mb)) * 2**20))
                 runs.append((scenario, threads, name, trace, process))
                 print(name, "measured", "failed" if process["exit"] or process["timed_out"] else "", flush=True)
-    if os.name != "nt" and a.judge_cpus == "all":
+    if os.name != "nt":
         os.sched_setaffinity(0, a.original_affinity)
     jobs = [(trace, process) for *_, trace, process in runs]
     verdicts = [None] * len(jobs)
-    if a.judge == "python":
-        pool = concurrent.futures.ProcessPoolExecutor(max_workers=a.jobs, initializer=_judge_init, initargs=(a.season / "world.world",))
-        execute = lambda job: pool.submit(_judge_trace, job)
-    else:
-        binary = a.build / "v2" / ("railv2_judge" + SUFFIX)
-        if not binary.is_file():
-            raise RuntimeError("native judge missing; rebuild CMake: " + str(binary))
-        pool = concurrent.futures.ThreadPoolExecutor(max_workers=a.jobs)
-        execute = lambda job: pool.submit(_judge_trace_native, binary, a.season / "world.world", job[0], job[1], a.judge_timeout)
+    pool = concurrent.futures.ProcessPoolExecutor(max_workers=a.jobs, initializer=_judge_init, initargs=(a.season / "world.world",))
     with pool:
-        futures = {execute(job): i for i, job in enumerate(jobs)}
+        futures = {pool.submit(_judge_trace, job): i for i, job in enumerate(jobs)}
         for n, future in enumerate(concurrent.futures.as_completed(futures), 1):
             i = futures[future]
             verdicts[i] = future.result()
@@ -343,10 +316,6 @@ def main():
     ev.add_argument("--cxx", default="g++")
     ev.add_argument("--repeats", type=int, default=5)
     ev.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1), help="offline judge workers")
-    ev.add_argument("--judge", choices=("native", "python"), default="python",
-                    help="Python oracle (default until differential validation), or native C++20 judge")
-    ev.add_argument("--judge-cpus", choices=("all", "measured"), default="all")
-    ev.add_argument("--judge-timeout", type=float, default=3600)
     ev.add_argument("--timeout", type=float, default=600)
     ev.add_argument("--harness-mb", type=float, default=0, help="measured stub footprint; do not guess for scored runs")
     ev.add_argument("--calibration",type=Path,help="same-season calibrate/calibration.json")
@@ -372,7 +341,7 @@ def main():
         read=lambda p:json.loads(p.read_text()) if p else None
         a.out.write_text(json.dumps(scoring.score(read(a.measured),read(a.baseline),read(a.strong)),indent=2))
     else:
-        if a.repeats < 1 or a.timeout <= 0 or a.judge_timeout <= 0 or a.harness_mb < 0 or a.jobs < 1:
+        if a.repeats < 1 or a.timeout <= 0 or a.harness_mb < 0 or a.jobs < 1:
             parser.error("invalid measurement limits")
         evaluate(a)
 
