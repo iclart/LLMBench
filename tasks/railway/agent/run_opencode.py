@@ -3,9 +3,9 @@
 OpenCode's v2 HTTP API (`opencode serve`).
 
   run_opencode.py --workspace DIR|TAR.GZ --out RUN_DIR --model provider/model
-                  [--minutes 105] [--recommended 90] [--snapshot-every 30] [--env-file FILE]
+                  [--minutes 75] [--recommended 60] [--snapshot-every 30] [--env-file FILE]
                   [--opencode-config FILE] [--port 4096] [--hostname 0.0.0.0]
-                  [--password PW] [--strict [--user llmagent]]
+                  [--password PW]
 
 What OpenCode handles: tool permissions (web access, questions to the user
 and files outside the workspace are denied in the run's config) and the live
@@ -30,11 +30,8 @@ What this script handles:
   agent can read its own processes' environment anyway); report.py redacts
   their values from published transcripts.
 
-Modes. Trial (default): runs as the invoking user; only OpenCode's own
-permission rules apply, but its bash tool can still reach the network and
-read any file that user can. Strict (--strict, root): runs as the dedicated
-account --user, which must not be able to read the LLMBench checkout, and
-requires vm_netguard.sh to be active for it. Official results use --strict.
+The runner executes as the invoking user and applies OpenCode's permission
+rules from the run configuration.
 
 Works with OpenCode 1.x (tested with 1.19.3, npm `opencode-ai`) and 2.x
 (tested with 2.0.30, npm `@opencode/cli`); the two differ in the config schema
@@ -44,10 +41,6 @@ import argparse
 import base64
 import json
 import os
-try:
-    import pwd
-except ImportError:  # local Windows trials; strict isolation remains Linux-only
-    pwd = None
 import secrets
 import shutil
 import signal
@@ -73,7 +66,6 @@ QUICK_IDLE_S = 30         # a resume that goes idle sooner counts as a stall
 STARTUP_S = 120           # a prompt may take this long before the session shows as active
 MAX_STALLS = 3
 FINAL_NOTICES_MIN = (10, 2)
-NETGUARD_TABLE = "llmbench_guard"
 
 
 def provider_credential(auth_file, credential_db, provider):
@@ -221,7 +213,6 @@ class Api:
 class Run:
     def __init__(self, a, out, ws, home):
         self.a, self.out, self.ws, self.home = a, out, ws, home
-        self.user = pwd.getpwnam(a.user) if a.strict else None
         self.env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(home), "LANG": "C.UTF-8",
                     "TERM": "dumb", "OPENCODE_SERVER_PASSWORD": a.password}
         self.env.update(XDG_CONFIG_HOME=str(home/".config"),XDG_DATA_HOME=str(home/".local/share"),
@@ -244,15 +235,6 @@ class Run:
 
     def _preexec(self):
         os.setsid()
-        if self.user:
-            os.setgroups([])
-            os.setgid(self.user.pw_gid)
-            os.setuid(self.user.pw_uid)
-
-    def as_agent(self, argv, **kw):
-        options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"preexec_fn": self._preexec}
-        return subprocess.run(argv, env=self.env, cwd=self.ws, **options, capture_output=True,
-                              text=True, **kw)
 
     def start_server(self):
         options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"preexec_fn": self._preexec}
@@ -396,9 +378,6 @@ class Run:
                     break
                 except subprocess.TimeoutExpired:
                     continue
-        if self.user:  # anything the account still runs, e.g. a daemonised build
-            subprocess.run(["pkill", "-KILL", "-u", str(self.user.pw_uid)], capture_output=True)
-            time.sleep(1)
         if self.a.auth_file or self.a.credential_db:
             (self.home/".local/share/opencode/auth.json").unlink(missing_ok=True)
 
@@ -497,24 +476,7 @@ def prepare(a, out):
     web = out / "web.txt"
     web.write_text(f"url: http://<this machine>:{a.port}/\nuser: opencode\npassword: {a.password}\n")
     web.chmod(0o600)
-    if a.strict:
-        u = pwd.getpwnam(a.user)
-        for p in [ws, home, *ws.rglob("*"), *home.rglob("*")]:
-            os.chown(p, u.pw_uid, u.pw_gid)
-        os.chown(cfg, 0, 0)  # the agent may not loosen its own configuration
-        os.chmod(cfg, 0o444)
     return ws, home
-
-
-def check_strict(a, run):
-    if os.geteuid() != 0:
-        sys.exit("--strict requires running this script as root")
-    if subprocess.run(["nft", "list", "table", "inet", NETGUARD_TABLE], capture_output=True).returncode != 0:
-        sys.exit(f"--strict requires the network guard: sudo {HERE / 'vm_netguard.sh'} enable {a.user} <api hosts>")
-    probe = run.as_agent(["sh", "-c", 'test -w "$1" && test -w "$2"', "sh", str(run.ws), str(run.home)])
-    if probe.returncode != 0:
-        sys.exit(f"{a.user} cannot write {run.ws} and {run.home}: every parent directory of --out must be "
-                 f"traversable by it (chmod o+x), e.g. put runs under /srv/llmbench")
 
 
 def main():
@@ -537,11 +499,7 @@ def main():
     ap.add_argument("--hostname", default="0.0.0.0", help="where the web UI listens")
     ap.add_argument("--password", default=None, help="web UI / API password (default: random)")
     ap.add_argument("--max-resumes", type=int, default=20)
-    ap.add_argument("--strict", action="store_true", help="official mode: dedicated account + network guard")
-    ap.add_argument("--user", default="llmagent", help="the dedicated account for --strict")
     a = ap.parse_args()
-    if a.strict and os.name == "nt":
-        sys.exit("--strict requires Linux; Windows runs are explicitly local trials")
     a.password = a.password or secrets.token_urlsafe(12)
     if "#" in a.model:  # OpenCode 2 style: provider/model#variant
         a.model, _, variant = a.model.partition("#")
@@ -566,9 +524,6 @@ def main():
         from compare_reference import pin_four_cores
         trial_cpus=pin_four_cores()
     run = Run(a, out, ws, home)
-    if a.strict:
-        check_strict(a, run)
-
     run.start_server()
     run.wait_for_model()
     run.create_session()
@@ -579,7 +534,7 @@ def main():
     (ws / ".deadline").write_text(f"{int(end_wall)}\n")
     marks, notices = notice_marks(a.minutes, a.snapshot_every, a.recommended)
 
-    log(f"opencode {version}, model {a.model}, {'strict' if a.strict else 'trial'} mode, {a.minutes:g} min")
+    log(f"opencode {version}, model {a.model}, {a.minutes:g} min")
     log(f"live view: http://<this machine>:{a.port}/  user opencode  password {a.password}  (also in {out / 'web.txt'})")
     log(f"session {run.session}; forced submission at {clock(end_wall)}")
     prompt_path = ws / "PROMPT.md" if workspace_version.get("abi_version") == 2 else HERE / "PROMPT.md"
@@ -662,7 +617,7 @@ def main():
         "tool": "opencode", "tool_version": version, "api": "v2", "model": a.model, "variant": a.variant,
         "abi_version": workspace_version.get("abi_version", 1), "platform": os.name,
         "cpus":trial_cpus,
-        "mode": "strict" if a.strict else "trial", "minutes": a.minutes, "recommended": a.recommended,
+        "minutes": a.minutes, "recommended": a.recommended,
         "start": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start)), "start_epoch": start,
         "task_version": workspace_version.get("task_version"), "public_seed": workspace_version.get("public_seed"),
         "prompt_sha": taskinfo.prompt_sha(prompt), "machine": taskinfo.machine_info(), "events": events,

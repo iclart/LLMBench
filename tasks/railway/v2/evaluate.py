@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """ABI 2 preparation, calibration, evaluation and scoring.
 
-Seasons are immutable once prepared. Final scores require compatible anchors
-plus correctness, ASan/UBSan and TSan checks. Windows runs are local trials;
-Linux official runs use the strict Agent runner and validated evidence.
+Seasons are immutable once prepared. Scores require anchors with matching
+environment fields; missing components stay null.
 """
 import argparse
 import concurrent.futures
@@ -221,8 +220,7 @@ def evaluate(a):
         executable = a.build / "v2" / ("railv2_run_" + a.engine + SUFFIX)
         checks_exe = a.build / "v2" / ("railv2_tests_" + a.engine + SUFFIX)
     result = {"schema_version": 2, "abi_version": 2, "task_version": manifest["task_version"],
-              "platform": platform.platform(), "binary_sha256": sha(executable), "measurements": {},
-              "status": "experimental", "published": False, "total": None}
+              "platform": platform.platform(), "binary_sha256": sha(executable), "measurements": {}}
     result["cpus"] = cpus
     result["compile_flags"] = COMPILE_FLAGS
     result["inputs_sha256"] = sha(a.season / "season.json")
@@ -300,7 +298,6 @@ def evaluate(a):
     result["correctness_passed"] = all(c["passed"]==c["total"] for c in functional["categories"].values()) and all(v["ok"] for v in result["measurements"].values())
     result["sample_sufficient"] = result["correctness_passed"] and all(
         v["latency"][op]["sample_sufficient"] for v in result["measurements"].values() for op in scoring.OPS)
-    result["release"] = scoring.release_gate({"correctness": result["correctness_passed"]})
     (a.out / "result.json").write_text(json.dumps(result, indent=2))
     return result
 
@@ -360,7 +357,6 @@ def main():
     score_parser=sub.add_parser("score",help="compare ABI 2 results without reusing ABI 1 anchors")
     for name in ("measured","baseline","strong","out"):
         score_parser.add_argument("--"+name,type=Path,required=True)
-    score_parser.add_argument("--checks",type=Path)
     a = parser.parse_args()
     global RAILEXEC
     if getattr(a, "build", None):
@@ -374,7 +370,7 @@ def main():
         calibrate(a)
     elif a.command=="score":
         read=lambda p:json.loads(p.read_text()) if p else None
-        a.out.write_text(json.dumps(scoring.score(read(a.measured),read(a.baseline),read(a.strong),read(a.checks)),indent=2))
+        a.out.write_text(json.dumps(scoring.score(read(a.measured),read(a.baseline),read(a.strong)),indent=2))
     else:
         if a.repeats < 1 or a.timeout <= 0 or a.judge_timeout <= 0 or a.harness_mb < 0 or a.jobs < 1:
             parser.error("invalid measurement limits")

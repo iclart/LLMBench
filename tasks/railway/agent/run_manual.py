@@ -4,8 +4,8 @@ Codex CLI, Cursor, ...) driven by a person, under the same rules as
 run_opencode.py.
 
   run_manual.py run    --workspace DIR|TAR.GZ --out RUN_DIR --tool NAME --model provider/model
-                       [--tool-version V] [--variant V] [--minutes 105] [--recommended 90] [--snapshot-every 30]
-                       [--strict [--user llmagent]] [--on-deadline CMD]
+                       [--tool-version V] [--variant V] [--minutes 75] [--recommended 60] [--snapshot-every 30]
+                       [--on-deadline CMD]
   run_manual.py attach --out RUN_DIR [--transcript FORMAT FILE] [--cost USD] [--input-tokens N] [--output-tokens N]
 
 The runner keeps the rules; the operator relays text, word for word:
@@ -19,15 +19,10 @@ The runner keeps the rules; the operator relays text, word for word:
   paste the message it prints. Nothing else may be said to the agent.
 - submission: `make submit` in the workspace ends the run; at the deadline the
   final snapshot is taken at once and is the result, whatever the harness
-  does afterwards. --strict also kills every process of the agent account;
-  otherwise --on-deadline runs a command of your choice (e.g. to close the
-  harness). Then src/ is made read-only.
+  does afterwards. --on-deadline runs a command of your choice (e.g. to close
+  the harness). Then src/ is made read-only.
 - afterwards: tokens and cost (optional), and a session log to import
   (`attach` does the same later). Formats: see transcript.py.
-
---strict (root): the harness must run as --user, started with the command the
-runner prints, with vm_netguard.sh active and the harness's own API hosts
-allowed. Log the harness in under that account beforehand.
 
 Keys while running: r = resume message, n = repeat the last notice,
 p = repeat the prompt, s = status, h = help.
@@ -35,7 +30,6 @@ p = repeat the prompt, s = status, h = help.
 import argparse
 import json
 import os
-import pwd
 import select
 import shutil
 import subprocess
@@ -48,7 +42,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import taskinfo  # noqa: E402
 import transcript  # noqa: E402
-from run_opencode import (NETGUARD_TABLE, clock, log, notice_marks, notice_message, resume_message,  # noqa: E402
+from run_opencode import (clock, log, notice_marks, notice_message, resume_message,  # noqa: E402
                           snapshot, snapshot_name, start_message)
 
 MAX_RESUMES = 20
@@ -98,22 +92,7 @@ def prepare(a, out):
             tar.extractall(out, filter="data")
         if not ws.exists():
             sys.exit("the archive must contain a top-level workspace/ directory")
-    if a.strict:
-        u = pwd.getpwnam(a.user)
-        for p in [ws, *ws.rglob("*")]:
-            os.chown(p, u.pw_uid, u.pw_gid)
     return ws
-
-
-def check_strict(a, ws):
-    if os.geteuid() != 0:
-        sys.exit("--strict requires running this script as root")
-    if subprocess.run(["nft", "list", "table", "inet", NETGUARD_TABLE], capture_output=True).returncode != 0:
-        sys.exit(f"--strict requires the network guard: sudo {HERE / 'vm_netguard.sh'} enable {a.user} <api hosts>")
-    probe = subprocess.run(["sudo", "-u", a.user, "test", "-w", str(ws)], capture_output=True)
-    if probe.returncode != 0:
-        sys.exit(f"{a.user} cannot write {ws}: every parent directory of --out must be traversable by it "
-                 f"(chmod o+x), e.g. put runs under /srv/llmbench")
 
 
 def finish_usage(out, run, transcript_spec=None, cost=None, input_tokens=None, output_tokens=None):
@@ -160,16 +139,11 @@ def cmd_run(a):
         workspace_version = json.loads((ws / taskinfo.VERSION_FILE).read_text())
     except (OSError, ValueError):
         workspace_version = {}
-    if a.strict:
-        check_strict(a, ws)
 
     name = taskinfo.tool_name(a.tool)
     print(f"\n工作区：{ws}\n工具：{name} {a.tool_version or ''}  模型：{a.model}{f' ({a.variant})' if a.variant else ''}"
-          f"  模式：{'正式' if a.strict else '试跑'}  时限：{a.minutes:g} 分钟")
-    if a.strict:
-        print(f"以 {a.user} 身份在工作区启动工具，例如：\n  sudo -u {a.user} -H bash -c 'cd {ws} && <启动 {name} 的命令>'")
-    else:
-        print(f"在工作区启动 {name}（工作目录设为 {ws}）。")
+          f"  时限：{a.minutes:g} 分钟")
+    print(f"在工作区启动 {name}（工作目录设为 {ws}）。")
     print("规则：只粘贴运行器给出的文本（提示词、时间提醒、续跑语），不做任何额外指导；工具里的权限设为自动批准，"
           "但禁止联网搜索和抓取网页。")
     ask("准备好后按 Enter 开始计时……")
@@ -179,9 +153,6 @@ def cmd_run(a):
     end_wall = start + a.minutes * 60
     deadline = t0 + a.minutes * 60
     (ws / ".deadline").write_text(f"{int(end_wall)}\n")
-    if a.strict:
-        u = pwd.getpwnam(a.user)
-        os.chown(ws / ".deadline", u.pw_uid, u.pw_gid)
     prompt = (HERE / "PROMPT.md").read_text()
     first = start_message(prompt, start, end_wall, a.minutes, a.recommended)
     (out / "prompt.txt").write_text(first)
@@ -246,17 +217,13 @@ def cmd_run(a):
     event(end_reason)
     print(f"\a\n{'#' * 72}\n{'已交卷' if end_reason == 'submitted' else '已收卷'}：最终快照 {final}，"
           f"之后的任何改动都不计入成绩。请关闭 {name}。\n{'#' * 72}\n", flush=True)
-    if a.strict:
-        u = pwd.getpwnam(a.user)
-        subprocess.run(["pkill", "-KILL", "-u", str(u.pw_uid)], capture_output=True)
-        log(f"killed every process of {a.user}")
-    elif a.on_deadline:
+    if a.on_deadline:
         subprocess.run(a.on_deadline, shell=True)
     subprocess.run(["chmod", "-R", "a-w", str(ws / "src")], capture_output=True)
 
     run = {
         "tool": a.tool, "tool_version": a.tool_version, "manual": True, "model": a.model, "variant": a.variant,
-        "mode": "strict" if a.strict else "trial", "minutes": a.minutes, "recommended": a.recommended,
+        "minutes": a.minutes, "recommended": a.recommended,
         "start": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start)), "start_epoch": start,
         "elapsed_min": round(elapsed / 60, 2), "end_reason": end_reason, "submitted": end_reason == "submitted",
         "resumes": resumes, "usage": None,
@@ -302,9 +269,7 @@ def main():
     p.add_argument("--recommended", type=float, default=taskinfo.RECOMMENDED_MINUTES,
                    help="minute of the 'recommended time reached' notice; 0 disables it")
     p.add_argument("--snapshot-every", type=float, default=taskinfo.SNAPSHOT_EVERY_MINUTES)
-    p.add_argument("--strict", action="store_true", help="official mode: dedicated account + network guard")
-    p.add_argument("--user", default="llmagent")
-    p.add_argument("--on-deadline", help="shell command to run when the run ends (trial mode)")
+    p.add_argument("--on-deadline", help="shell command to run when the run ends")
     p.set_defaults(func=cmd_run)
     p = sub.add_parser("attach", help="add a session log or usage to a finished run")
     p.add_argument("--out", required=True)

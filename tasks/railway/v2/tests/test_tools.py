@@ -100,20 +100,18 @@ class ToolsTest(unittest.TestCase):
         self.assertEqual(result["latency_by_op"]["query"],100)
         slow["latency"]["refund"]["sample_sufficient"]=False
         self.assertIsNone(scoring.measurement_score(slow,one,one)["score"])
-        self.assertFalse(scoring.release_gate({"correctness":True})["publishable"])
-        self.assertTrue(scoring.release_gate({"correctness":True,"asan_ubsan":True,"tsan":True})["publishable"])
 
-    def test_scores_require_compatible_anchors_and_all_gates(self):
+    def test_scores_require_compatible_anchors_and_components(self):
         one={"ok":True,"throughput":1000,"latency":{op:{"p99_ns":100,"sample_sufficient":True} for op in scoring.OPS},
              "quiet":{"window_rate":1.,"together_rate":1.},"quality":{"satisfaction":1.},"engine_mb":10.}
         result={"abi_version":2,"task_version":"frozen","inputs_sha256":"same-inputs","platform":"unit-test","cpus":[0,1,2,3],
                 "compile_flags":["-O2"],"correctness_passed":True,"functional":{"categories":{"a":{"passed":1,"total":1}}},
                 "measurements":{f"{s}/t{t}":copy.deepcopy(one) for s in ("daily","spring","refund_wave") for t in (1,4,16)}}
         trial=scoring.score(result,result,result)
-        self.assertIsNone(trial["total"])
-        self.assertEqual(trial["performance"],100)
-        checks={"asan_ubsan":True,"tsan":True}
-        self.assertEqual(scoring.score(result,result,result,checks)["total"],100)
+        self.assertEqual(trial["total"],100)
+        self.assertEqual(trial["status"],"scored")
+        incomplete=copy.deepcopy(result);incomplete["functional"]={}
+        self.assertIsNone(scoring.score(incomplete,result,result)["total"])
         changed=copy.deepcopy(result);changed["platform"]="other"
         with self.assertRaises(ValueError):scoring.score(changed,result,result)
         changed=copy.deepcopy(result)

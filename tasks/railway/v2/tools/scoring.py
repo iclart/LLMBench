@@ -30,14 +30,8 @@ def measurement_score(measured, baseline, strong):
             "throughput_score": throughput, "latency_score": latency, "latency_by_op": latencies}
 
 
-def release_gate(checks):
-    required = ("correctness", "asan_ubsan", "tsan")
-    missing = [name for name in required if checks.get(name) is not True]
-    return {"publishable": not missing, "missing": missing}
-
-
-def score(measured, baseline, strong, checks=None):
-    """Same-season comparison; missing evidence stays missing, never becomes zero."""
+def score(measured, baseline, strong):
+    """Same-season comparison; missing components stay null, never become zero."""
     for anchor in (baseline, strong):
         for field in ("abi_version", "task_version", "inputs_sha256", "platform", "cpus", "compile_flags"):
             if measured.get(field) is None or measured.get(field) != anchor.get(field):
@@ -72,10 +66,7 @@ def score(measured, baseline, strong, checks=None):
     preference = statistics.mean(preferences) if len(preferences)==3 else None
     memory = statistics.mean(memories) if len(memories)==3 else None
     components={"performance":performance,"functional":functional,"preference":preference,"memory":memory}
-    validation=dict(checks or {})
-    validation["correctness"]=measured.get("correctness_passed") is True
-    release=release_gate(validation)
     missing=[k for k,v in components.items() if v is None]
-    total=sum(components[k]*w for k,w in WEIGHTS.items())/WEIGHT_SUM if not missing and release["publishable"] else None
-    return {"schema_version":2,"abi_version":2,"status":"validated" if total is not None else "experimental",
-            "total":total,**components,"measurements":per,"quality_gates":gates,"missing_components":missing,"release":release}
+    total=sum(components[k]*w for k,w in WEIGHTS.items())/WEIGHT_SUM if not missing else None
+    return {"schema_version":2,"abi_version":2,"status":"scored" if total is not None else "incomplete",
+            "total":total,**components,"measurements":per,"quality_gates":gates,"missing_components":missing}

@@ -11,7 +11,7 @@ import sys
 from evaluate import HERE, TASK, sha, validate_season
 
 
-def package(season, build, out, tsan_build=None):
+def package(season, build, out):
     manifest = validate_season(season)
     if manifest["visibility"] != "public":
         raise RuntimeError("only a generated public season may be packaged")
@@ -25,15 +25,6 @@ def package(season, build, out, tsan_build=None):
               "lib/librailcommon.a": build / "librailcommon.a"}
     for name in ("world.world", "daily.load", "spring.load", "refund_wave.load"):
         copies["data/" + name] = season / name
-    if tsan_build:
-        if os.name=="nt":raise RuntimeError("TSan packages require a Linux toolchain")
-        root=next((p for p in (tsan_build,*tsan_build.parents) if (p/"CMakeCache.txt").exists()),None)
-        if root is None or "RAIL_TSAN:BOOL=ON" not in (root/"CMakeCache.txt").read_text():
-            raise RuntimeError("not a TSan build")
-        (out/"lib/tsan").mkdir()
-        for name in ("librailv2_harness.a","librailv2_checks.a"):
-            copies["lib/tsan/"+name]=tsan_build/"v2"/name
-        copies["lib/tsan/librailcommon.a"]=tsan_build/"librailcommon.a"
     for name, source in copies.items():
         shutil.copyfile(source, out / name)
     for name in ("model", "audit", "judge"):
@@ -45,7 +36,6 @@ def package(season, build, out, tsan_build=None):
         raise RuntimeError("package whitelist mismatch")
     metadata = {"abi_version": 2, "task_version": manifest["task_version"], "public_seed": manifest["seed"],
                 "python_version": list(sys.version_info[:2]), "status": "primary_task",
-                "sanitizers":["tsan"] if tsan_build else [],
                 "files": {name: sha(out / name) for name in sorted(allowed)}}
     (out / ".task_version").write_text(json.dumps(metadata, indent=2))
     return metadata
@@ -56,8 +46,7 @@ def main():
     for name in ("season", "build", "out"):
         p.add_argument("--" + name, type=lambda value: Path(value).resolve(), required=True)
     p.add_argument("--selftest", action="store_true")
-    p.add_argument("--tsan-build",type=lambda p:Path(p).resolve())
-    a = p.parse_args(); package(a.season, a.build, a.out,a.tsan_build)
+    a = p.parse_args(); package(a.season, a.build, a.out)
     if a.selftest:
         subprocess.run([sys.executable, "bin/workspace.py", "build"], cwd=a.out, check=True)
     print(a.out)

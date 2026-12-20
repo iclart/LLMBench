@@ -1,7 +1,7 @@
 PYTHON ?= python
 S ?= daily
 T ?= 4
-.PHONY: all check bench score time submit tsan
+.PHONY: all check bench score time submit
 all:
 	$(PYTHON) bin/workspace.py build
 check:
@@ -14,5 +14,3 @@ time:
 	$(PYTHON) bin/workspace.py time
 submit:
 	$(PYTHON) bin/workspace.py submit
-tsan:
-	$(PYTHON) bin/workspace.py tsan

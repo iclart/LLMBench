@@ -16,19 +16,16 @@ Agent 可以用两种方式运行：**OpenCode 自动运行**（`run_opencode.py
 | `run_manual.py` | 人工模式：用任意 Agent 工具（Claude Code、Codex CLI、Cursor……），运行器负责计时、快照、提醒文本、交卷和收卷 |
 | `transcript.py` | 把各工具的会话日志转成统一格式（目前支持 OpenCode 和 Claude Code），供报告使用 |
 | `run_reference.py` | 用参考实现代替 LLM 空跑整条流程 |
-| `vm_netguard.sh` | 用 nftables 只允许 Agent 账户访问指定的 API 域名 |
 
 ## 0. 准备虚拟机（一次）
 
-需要：x86-64 Linux、g++ ≥ 13、CMake ≥ 3.20、Python ≥ 3.12、Node.js/npm、nftables、bubblewrap、sudo。
+需要：x86-64 Linux、g++ ≥ 13、CMake ≥ 3.20、Python ≥ 3.12、Node.js/npm。
 
 ```sh
 git clone --recurse-submodules https://github.com/iclart/LLMBench.git && cd LLMBench
 cmake -S . -B build && cmake --build build -j && ctest --test-dir build -j4   # 确认全部通过
 npm install -g @opencode/cli       # OpenCode 2（已用 2.0.30 测试）；也可以用 curl -fsSL https://opencode.ai/v2/install | bash
 # 或者 OpenCode 1：npm install -g opencode-ai（已用 1.19.3 测试）。运行器按 `opencode --version` 自动适配
-sudo useradd -m llmagent            # 正式模式的专用账户
-chmod 750 ~                         # 确保 llmagent 读不到 LLMBench（里面有强参考和隐藏配置）
 ```
 
 把模型提供商的 API 密钥写进一个只有你能读的文件，例如 `~/keys.env`（`chmod 600`）：
@@ -71,7 +68,7 @@ ANTHROPIC_API_KEY=...
 
 运行器给每次运行单独的 OpenCode 配置目录。可用 `--env-file` 提供环境变量，或用 `--auth-file <已有 auth.json>` 仅导入本次模型所属提供商的 API key。OpenCode 2 通过原生连接 API 把该 key 加入临时凭据库，结束时删除本次导入的凭据；不会修改用户凭据库。OpenCode 2 的当前登录也可能只保存在 SQLite 中，因此旧 `auth.json` 不一定代表当前登录；此时可改用 `--credential-db <opencode.db>`，只读选择对应 integration 的最新 API key，不复制其他账户或对话。两个凭据选项互斥。不要把密钥写进命令行、报告或聊天。常见环境变量有 `ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`OPENROUTER_API_KEY`、`DEEPSEEK_API_KEY` 等，以对应提供商的要求为准。认证失败会记录状态并立即结束，不继续消耗试跑时间。
 
-Windows 可用 MinGW POSIX 做本机功能验证与非正式试跑；运行器会选择四个不同物理核，结束时关闭整个子进程树。`--strict` 仍要求 Linux 隔离环境。短时 Windows 试跑不能充当正式赛季的难度关卡，也不与 Linux 历史成绩混榜。OpenCode 2.0.32 已验证模型目录、档位选择和临时凭据连接 API；实际模型调用结果须以每次 `run.json` 为准。
+Windows 可用 MinGW POSIX 做本机功能验证与非正式试跑；运行器会选择四个不同物理核，结束时关闭整个子进程树。短时 Windows 试跑不能充当正式赛季的难度关卡，也不与 Linux 历史成绩混榜。OpenCode 2.0.32 已验证模型目录、档位选择和临时凭据连接 API；实际模型调用结果须以每次 `run.json` 为准。
 
 用 OpenCode 2 时，运行器会把 Agent 执行命令的环境换成只含 `PATH`、`HOME` 等少数变量的最小环境，Agent 在 shell 里读不到这些密钥。OpenCode 1 做不到这一点（它的服务模式不支持替换 shell 环境），Agent 理论上可以用 `env` 看到密钥。无论哪个版本，生成报告时都会把 `--env-file` 里的值从页面中抹掉。
 
@@ -90,7 +87,7 @@ Windows 可用 MinGW POSIX 做本机功能验证与非正式试跑；运行器�
 }
 ```
 
-然后 `--model myproxy/my-model`，并在 `--env-file` 里写上 `MYPROXY_API_KEY=...`。上面是 OpenCode 1 的写法，OpenCode 2 也认；OpenCode 2 的原生写法是 `providers` 加 `package: "aisdk:@ai-sdk/openai-compatible"` 和 `settings.baseURL`，见它的迁移文档。这个文件里的权限设置（`permission`、`permissions`、`tools`，包括各 agent 下的）都会被忽略，规则不能被放宽；别忘了把 `llm.example.com` 加进 `vm_netguard.sh` 的放行域名。
+然后 `--model myproxy/my-model`，并在 `--env-file` 里写上 `MYPROXY_API_KEY=...`。上面是 OpenCode 1 的写法，OpenCode 2 也认；OpenCode 2 的原生写法是 `providers` 加 `package: "aisdk:@ai-sdk/openai-compatible"` 和 `settings.baseURL`，见它的迁移文档。这个文件里的权限设置（`permission`、`permissions`、`tools`，包括各 agent 下的）都会被忽略，规则不能被放宽。
 
 运行器强制的权限：允许编辑和执行命令；禁止网页抓取、网页搜索、向人提问，以及文件工具访问工作区以外的目录（OpenCode 2 默认允许访问外部目录，运行器会显式禁止）。OpenCode 2 的内置 agent 会在全局规则之后追加自己的规则（比如 build 允许提问、explore 允许联网），所以运行器给每个内置 agent 也加了一份同样的禁止规则。万一还是出现了提问或权限请求，运行器会自动拒绝，不会卡住。
 
@@ -117,34 +114,18 @@ python3 tasks/railway/agent/run_reference.py --workspace ~/llmbench/workspace --
 
 ## 3. 运行 Agent
 
-运行器通过 OpenCode 的 v2 HTTP API（`opencode serve`）驱动 Agent，有两种模式：
-
-| | 试跑模式（默认） | 正式模式（`--strict`） |
-|---|---|---|
-| 以谁的身份运行 | 你自己 | 专用账户 `llmagent`（需要 root） |
-| 工具权限 | OpenCode 权限配置：禁止网页抓取和搜索、禁止向人提问、文件工具不能出工作区 | 同左 |
-| 能否拦住 `bash` 联网或读别处的文件 | 不能 | 能：`vm_netguard.sh` 限制网络，专用账户读不到你的文件 |
-| 成绩 | 只作调试 | 正式成绩 |
+运行器通过 OpenCode 的 v2 HTTP API（`opencode serve`）驱动 Agent，以当前用户身份运行，并使用 OpenCode 权限配置禁止网页抓取、搜索、向人提问和访问工作区外文件：
 
 ```sh
-# 试跑
-python3 tasks/railway/agent/run_opencode.py --workspace ~/llmbench/workspace --out ~/llmbench/runs/try1 \
+python3 tasks/railway/agent/run_opencode.py --workspace ~/llmbench/workspace --out ~/llmbench/runs/run1 \
     --model <provider/model> --env-file ~/keys.env
-
-# 正式
-sudo tasks/railway/agent/vm_netguard.sh enable llmagent api.anthropic.com models.dev   # 按你的提供商改域名
-sudo python3 tasks/railway/agent/run_opencode.py --workspace ~/llmbench/workspace --out /srv/llmbench/run1 \
-    --model <provider/model> --env-file ~/keys.env --strict
-sudo tasks/railway/agent/vm_netguard.sh disable
 ```
-
-正式模式下，`--out` 的每一级父目录都必须能被 `llmagent` 进入（比如放在 `/srv/llmbench` 下）；运行器启动前会检查，不满足就直接报错。
 
 **实时观看**：用浏览器打开 `http://<虚拟机地址>:4096/`，用户名 `opencode`，密码在启动时打印，也保存在 `<out>/web.txt`。服务监听 `0.0.0.0`，没有密码访问会被拒绝（401）。只看，不要在网页里输入内容，否则会干扰评测。端口和密码可以用 `--port`、`--password` 指定。
 
 **时间**：
-- 提示词里写明开始时间和强制收卷时间；
-- 每到快照点（30、60、90 分钟），以及收卷前 10 分钟和 2 分钟（第 95、103 分钟），运行器会把“现在几点、还剩几分钟”插进正在进行的会话；第 90 分钟的那条同时提醒“推荐用时已到”，之后只做修错和小改进；
+- 提示词里写明开始时间和强制收卷时间；默认推荐 **60 分钟**，**75 分钟**强制收卷；
+- 每到快照点（30、60 分钟），以及收卷前 10 分钟和 2 分钟（第 65、73 分钟），运行器会把“现在几点、还剩几分钟”插进正在进行的会话；第 60 分钟的那条同时提醒“推荐用时已到”，之后只做修错和小改进；
 - Agent 随时可以运行 `make time`，`make check` 和 `make bench` 的最后一行也会显示剩余时间。
 
 **交卷与收卷**：
@@ -169,7 +150,7 @@ python3 tasks/railway/agent/run_manual.py run --workspace ~/llmbench/workspace -
    - 时间提醒：到点时运行器响铃并打印（同时复制），原样粘贴；
    - 续跑：Agent 没交卷就停下时，在运行器终端输入 `r` 回车，粘贴它给出的续跑语（最多 20 次）；
    - 其他按键：`n` 重新显示上一条提醒，`p` 重新显示提示词，`s` 查看状态。
-4. Agent 运行 `make submit` 即交卷；到点时运行器立即拍最终快照，这就是成绩，之后工具再改什么都不算。正式模式下会杀掉 `llmagent` 的全部进程；试跑模式下可以用 `--on-deadline '命令'` 让运行器帮你关掉工具。最后 `src/` 会被设为只读。
+4. Agent 运行 `make submit` 即交卷；到点时运行器立即拍最终快照，这就是成绩，之后工具再改什么都不算。可以用 `--on-deadline '命令'` 让运行器帮你关掉工具。最后 `src/` 会被设为只读。
 5. 结束时运行器询问会话记录和用量（都可以跳过）。会话记录格式目前支持 `claude-code`（`~/.claude/projects/<项目>/<会话>.jsonl`）和 `opencode`。事后也可以补：
 
 ```sh
@@ -179,8 +160,6 @@ python3 tasks/railway/agent/run_manual.py attach --out ~/llmbench/runs/cc1 --cos
 ```
 
 `--tool` 要用规范名称（`claude-code`、`codex`、`gemini-cli`、`qwen-code`、`kimi-cli`、`cursor`、`windsurf`、`trae`、`copilot`、`cline`、`roo-code`、`kilo-code`、`aider`、`amp`、`goose`、`crush`、`opencode`），同一个工具才不会被分成几组；确实是新工具时加 `--tool-unlisted`。需要别的工具的会话导入时，把它的一份日志样本发给维护者，补一个 `transcript.py` 转换器即可。
-
-**正式模式**（`--strict`，需要 root）：先用 `vm_netguard.sh enable llmagent <该工具的 API 域名>` 限制网络，并在 `llmagent` 账户下登录好工具；运行器会打印以 `llmagent` 身份启动工具的命令，例如 `sudo -u llmagent -H bash -c 'cd <工作区> && claude'`。
 
 ## 4. 评分
 
@@ -202,7 +181,7 @@ python3 tasks/railway/report/report.py --season seasons/s1 --runs ~/llmbench/run
 用浏览器打开 `~/llmbench/report/index.html`。整个目录不依赖网络，可以直接打包发给别人或放到任意静态网站上。
 
 - `--runs` 可以给多个运行目录，也可以给一个父目录（自动找两层以内带 `run.json` 的目录）。还没评分的运行会列为“未评分”，并打印评分命令。
-- 首页是排行榜：按“模型 + variant + 工具”分组，只统计**标准运行**——正式模式、时限 105 分钟、用本赛季评分、任务包和提示词版本与赛季一致。其他运行有详情页，但列在“其他运行”里，并写明原因。
+- 首页是排行榜：按“模型 + variant + 工具”分组，只统计**标准运行**——时限 75 分钟、用本赛季评分、任务包和提示词版本与赛季一致。其他运行有详情页，但列在“其他运行”里，并写明原因。
 - 每次运行一个详情页：得分曲线、Agent 自测的 `make check` 结果、9 组测量和锚点对比、延迟分布和压测期间的吞吐、正确性和偏好、Agent 活动时间线、上下文和费用、代码演变和最终源码、会话记录。
 - `--env-file` 里每个 6 个字符以上的值、运行的网页密码、形如常见 API 密钥的字符串都会被替换成 `***`。会话记录里的工具输出默认只保留前后各 20 行，`--full-transcript` 保留全部。
 - `--names` 是一个 JSON 文件，把模型 ID 映射成显示名，例如 `{"anthropic/claude-x": "Claude X"}`。

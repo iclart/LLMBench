@@ -20,15 +20,14 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ctest --test-dir build --output-on-failure
 python3 tasks/railway/v2/evaluate.py --help
-python3 tasks/railway/v2/validate.py --help
 python3 tasks/railway/v2/package_workspace.py --help
 ```
 
-完整的公开/隐藏赛季准备、校准、锚点、sanitizer 验证、严格模式 Agent 运行、`evaluate --src`、checks 合并与 `score` 命令见 [主线指南](../tasks/railway/v2/README.md)。只有在同一任务指纹、输入哈希、平台、CPU 配置和编译参数下生成的锚点才能评分；无私有强参考时无法形成正式对标成绩。双物理核（最多 4 个逻辑 CPU）与四物理核都属于正式评分线，锚点须匹配各自记录的 `cpus`。
+完整的公开/隐藏赛季准备、校准、锚点、Agent 运行（默认 75 分钟 / 推荐 60 分钟）、`evaluate --src` 与 `score` 命令见 [主线指南](../tasks/railway/v2/README.md)。只有在同一任务指纹、输入哈希、平台、CPU 配置和编译参数下生成的锚点才能评分；无私有强参考时无法形成正式对标成绩。双物理核（最多 4 个逻辑 CPU）与四物理核都属于正式评分线，锚点须匹配各自记录的 `cpus`。
 
-**正式题目与正式成绩是两个不同状态**：ABI 2 现为主线，评分权重为性能 72%、功能 10%、偏好 10%、内存 8%。`scoring.score` 只有在四个分项均有效且正确性、ASan/UBSan、TSan 三项发布关卡通过时才返回数值 `total`、`status="validated"` 和 `release.publishable=true`；否则返回 `total=null`、`status="experimental"`、`release.publishable=false`，而不是补零、沿用 ABI 1 分数或误称已发布。
+**正式题目与正式成绩是两个不同状态**：ABI 2 现为主线，评分权重为性能 72%、功能 10%、偏好 10%、内存 8%。`scoring.score` 在四个分项均有效时返回数值 `total` 和 `status="scored"`；否则返回 `total=null`、`status="incomplete"`，而不是补零、沿用 ABI 1 分数或误称已发布。
 
-当前 ABI 2 的 Linux 正式运行使用 `run_opencode.py --strict`（专用 `llmagent` 账户 + nftables 网络限制）与 `railexec` 资源限制，不要求 bwrap；Windows 仅作本地试跑。不能因选择默认主线而绕开正确性与 Sanitizer 关卡。
+Windows 仅作本地试跑；Linux 标准流程直接使用 `run_opencode.py`。
 
 ## 复现与文档维护
 

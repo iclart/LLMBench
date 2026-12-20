@@ -18,8 +18,8 @@ VERSION_FILE = ".task_version"   # written into packaged workspaces
 
 # The session's time limits (TASK.md 11): the forced submission, and the
 # recommended time after which the agent is told to only fix and polish.
-MINUTES = 105
-RECOMMENDED_MINUTES = 90
+MINUTES = 75
+RECOMMENDED_MINUTES = 60
 SNAPSHOT_EVERY_MINUTES = 30
 
 
