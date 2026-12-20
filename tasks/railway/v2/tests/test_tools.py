@@ -12,7 +12,6 @@ TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
 from model import Model, linearize, load_world
 from judge import check
-from generate import generate
 import scoring
 
 WORLD = """RAILWORLD 2
@@ -29,6 +28,8 @@ T1 1 0 3 1 440 440 2 480 482 3 520 520
 END
 """
 BINARIES = []
+GENERATOR = None
+NATIVE_JUDGE = None
 
 
 class ToolsTest(unittest.TestCase):
@@ -71,22 +72,36 @@ class ToolsTest(unittest.TestCase):
             for k in range(1,6):self.assertEqual(model.query([origin,destination,earliest,k,0,pax]),(0,ordered[:k]),(seed,k))
 
     def test_generator_has_distinct_scenarios_and_valid_transactions(self):
+        if not GENERATOR:
+            self.skipTest("generator path not supplied")
         with tempfile.TemporaryDirectory() as directory:
-            path=Path(directory)/"w";path.write_text(WORLD);world=load_world(path)
-        loads={s:generate(world,123,s,1000) for s in ("daily","spring","refund_wave")}
-        self.assertEqual(len(set(loads.values())),3)
-        self.assertEqual(loads["spring"],generate(world,123,"spring",1000))
-        model=Model(world)
-        multi=0
+            root = Path(directory)
+            path = root / "w"; path.write_text(WORLD); world = load_world(path)
+            loads = {}
+            for scenario in ("daily", "spring", "refund_wave"):
+                out = root / (scenario + ".load")
+                result = subprocess.run([str(GENERATOR), str(path), str(out), "--scenario", scenario,
+                                         "--seed", "123", "--count", "1000"], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                loads[scenario] = out.read_text()
+            out = root / "spring-again.load"
+            result = subprocess.run([str(GENERATOR), str(path), str(out), "--scenario", "spring",
+                                     "--seed", "123", "--count", "1000"], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(loads["spring"], out.read_text())
+        self.assertEqual(len(set(loads.values())), 3)
+        model = Model(world)
+        multi = 0
         for load in loads.values():
             for line in load.splitlines():
-                parts=line.split()
-                if not parts or parts[0] not in ("B","E"):continue
-                nums=list(map(int,parts[3:] if parts[0]=="E" else parts[1:]));n=nums[0]
-                request={"legs":[nums[1+4*i:5+4*i] for i in range(n)],"class":nums[1+4*n],"pax":nums[2+4*n]}
-                self.assertIsNotNone(model.validate_book(request),line)
-                multi+=n>1
-        self.assertGreater(multi,10)
+                parts = line.split()
+                if not parts or parts[0] not in ("B", "E"): continue
+                nums = list(map(int, parts[3:] if parts[0] == "E" else parts[1:])); n = nums[0]
+                request = {"legs": [nums[1 + 4 * i:5 + 4 * i] for i in range(n)],
+                           "class": nums[1 + 4 * n], "pax": nums[2 + 4 * n]}
+                self.assertIsNotNone(model.validate_book(request), line)
+                multi += n > 1
+        self.assertGreater(multi, 10)
 
     def test_four_latency_scores(self):
         self.assertEqual(sum(scoring.WEIGHTS.values()), 100)
@@ -173,15 +188,29 @@ class ToolsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); world = root / "test.world"; world.write_text(WORLD)
             parsed = load_world(world)
+            self.assertIsNotNone(GENERATOR)
             for engine in BINARIES:
                 for threads in (1, 4, 16):
                     for seed in (7, 19):
-                        load = root / "test.load"; load.write_text(generate(parsed, seed, "spring", 96))
+                        load = root / "test.load"
+                        result = subprocess.run([str(GENERATOR), str(world), str(load), "--scenario", "spring",
+                                                 "--seed", str(seed), "--count", "96"],
+                                                capture_output=True, text=True)
+                        self.assertEqual(result.returncode, 0, result.stderr)
                         log = root / "test.jsonl"
                         subprocess.run([str(engine), str(world), str(load), str(threads), str(log)], check=True, capture_output=True)
                         lines = [json.loads(line) for line in log.read_text().splitlines()]
                         verdict = check(parsed, lines[0], lines[1:])
                         self.assertTrue(verdict["ok"], (engine, threads, seed, verdict["errors"]))
+                        if NATIVE_JUDGE:
+                            native_out = root / "native.json"
+                            judged = subprocess.run([str(NATIVE_JUDGE), str(world), str(log), "--out", str(native_out)],
+                                                    capture_output=True, text=True)
+                            self.assertEqual(judged.returncode, 0, judged.stderr)
+                            native = json.loads(native_out.read_text())
+                            for field in ("ok", "errors", "exact_calls", "unresolved_calls",
+                                          "complete_linearizability_proof", "latency", "quiet", "quality"):
+                                self.assertEqual(native[field], verdict[field], (field, threads, seed))
                         # Repeated successful release must be caught even in a
                         # component too large for exhaustive linearization.
                         candidate = next((e for e in lines[1:] if e["op"] == "R" and e["status"] == 0), None)
@@ -192,11 +221,24 @@ class ToolsTest(unittest.TestCase):
                             mutated.append(extra); mutated[0]["calls"] += 1
                             bad = check(parsed, mutated[0], mutated[1:])
                             self.assertFalse(bad["ok"], "duplicate release mutant escaped")
+                            if NATIVE_JUDGE:
+                                bad_log = root / "mutated.jsonl"
+                                bad_log.write_text("".join(json.dumps(e) + "\n" for e in mutated))
+                                bad_out = root / "mutated.json"
+                                judged = subprocess.run([str(NATIVE_JUDGE), str(world), str(bad_log), "--out", str(bad_out)],
+                                                        capture_output=True, text=True)
+                                self.assertIn(judged.returncode, (0, 1), judged.stderr)
+                                self.assertFalse(json.loads(bad_out.read_text())["ok"],
+                                                 "native judge missed duplicate release mutant")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--engine", action="append", type=Path, default=[])
+    p.add_argument("--native-judge", type=Path)
+    p.add_argument("--generator", type=Path)
     a, rest = p.parse_known_args()
     BINARIES = [p.resolve() for p in a.engine]
+    NATIVE_JUDGE = a.native_judge.resolve() if a.native_judge else None
+    GENERATOR = a.generator.resolve() if a.generator else None
     unittest.main(argv=[sys.argv[0], *rest])

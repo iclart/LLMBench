@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,14 +39,12 @@ def bench(scenario, threads):
     trace = ROOT / "build" / f"{scenario}.t{threads}.jsonl"
     result = trace.with_suffix(".json")
     subprocess.run([str(engine), "data/world.world", f"data/{scenario}.load", str(threads), str(trace)], cwd=ROOT, check=True)
-    subprocess.run([sys.executable, "bin/judge.pyc", "data/world.world", str(trace), "--out", str(result)], cwd=ROOT, check=True)
+    judge = ROOT / "bin" / ("railv2_judge" + SUFFIX)
+    subprocess.run([str(judge), "data/world.world", str(trace), "--out", str(result)], cwd=ROOT, check=True)
     return json.loads(result.read_text())
 
 
 def main():
-    metadata = json.loads((ROOT / ".task_version").read_text())
-    if list(sys.version_info[:2]) != metadata["python_version"]:
-        raise RuntimeError("compiled tools require Python " + ".".join(map(str, metadata["python_version"])))
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=("build", "check", "bench", "score", "time", "submit"))
     parser.add_argument("--scenario", choices=("daily", "spring", "refund_wave"), default="daily")

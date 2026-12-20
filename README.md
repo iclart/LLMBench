@@ -14,7 +14,7 @@ ABI 2 支持实时库存查询、区间票、原子改签、按票格部分退�
 
 ### 构建及基础测试
 
-需要 CMake ≥ 3.20、支持 C++20 的编译器（Linux 正式流程建议 GCC ≥ 13，例如 GCC 14）与 Python 3（工作区打包与运行需匹配主次版本，当前实测为 3.12）。完整命令见 [ABI 2 运行指南](tasks/railway/v2/README.md)。
+需要 CMake ≥ 3.20、支持 C++20 的编译器（Linux 正式流程建议 GCC ≥ 13，例如 GCC 14）与 Python 3（用于编排和运行脚本；负载生成器、裁判与压测器均为 C++）。完整命令见 [ABI 2 运行指南](tasks/railway/v2/README.md)。
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

@@ -7,7 +7,7 @@ ABI 2 是当前正式任务：实时余票查询、区间票、原子改签、�
 Linux 正式评测环境需要：
 
 - CMake ≥ 3.20、支持 C++20 的 GCC（≥ 13；本仓库实测 GCC 14.2，命令名可为 `gcc14-g++`）；
-- Python 3 与工作区相同的 `major.minor` 版本（当前实测为 3.12）。
+- Python 3（用于 `evaluate.py` 编排与工作区脚本；负载生成器、裁判和压测器均为 C++，当前实测 3.12）。
 
 若发行版将 GCC 14 装成 `gcc14-g++`，可让 `g++`/`CXX` 指向它，并在 CMake 中显式指定编译器与 Python：
 
@@ -59,7 +59,7 @@ $E calibrate --season artifacts/hidden --build $B \
   --out artifacts/calibration-hidden --repeats 3
 ```
 
-`prepare` 把世界、三个负载（`daily`、`spring`、`refund_wave`）冻结到赛季目录，并写出带文件哈希的 `season.json`；`calibrate` 用空实现测量压测器自身内存，写入 `calibration.json`。
+`prepare` 调用构建产物中的 C++ 生成器 `railv2_gen` 生成三个负载（`daily`、`spring`、`refund_wave`），把世界与负载冻结到赛季目录，并写出带文件哈希的 `season.json`；公开世界由 C++ `railgen` 生成，隐藏世界用 `railgen world` 预先生成。`calibrate` 用空实现测量压测器自身内存，写入 `calibration.json`。
 
 ### 锚点（公开或隐藏赛季）
 
@@ -77,13 +77,13 @@ $E evaluate --season artifacts/hidden --build $B \
   --out artifacts/baseline --repeats 3 --jobs 4 --timeout 3600
 ```
 
-公开赛季需要对比时用同样命令把 `--season`/`--calibration` 换成公开路径并换成全新 `--out`。测量阶段按安静机器要求顺序执行；所有重复测完后，`evaluate` 再用 `--jobs` 并行运行 Python 裁判。原始 JSONL 日志在 `result.json` 生成后可归档或清理。
+公开赛季需要对比时用同样命令把 `--season`/`--calibration` 换成公开路径并换成全新 `--out`。测量阶段按安静机器要求顺序执行；所有重复测完后，`evaluate` 再用 `--jobs` 并行运行 C++ 裁判 `railv2_judge`。原始 JSONL 日志在 `result.json` 生成后可归档或清理。
 
 锚点必须与待评分结果具有相同的 `abi_version`、`task_version`、`inputs_sha256`、`platform`、`cpus`、`compile_flags`；`evaluate.py score` 不兼容会直接报 `incompatible anchor`。没有私有强参考（未配置 `RAIL_V2_STRONG`）时无法形成正式对标分数。
 
 ## 工作区打包
 
-打包只接受公开赛季，白名单复制头文件、空实现、负载、压测器静态库、裁判字节码和工作区脚本：
+打包只接受公开赛季，白名单复制头文件、空实现、负载、压测器静态库、C++ 裁判二进制和工作区脚本：
 
 ```sh
 python3 tasks/railway/v2/package_workspace.py \
@@ -91,7 +91,7 @@ python3 tasks/railway/v2/package_workspace.py \
   --out artifacts/workspace --selftest
 ```
 
-工作区内的 `make check`、`make bench`、`make score`、`make time`、`make submit` 可用。`make score` 只输出未认证的本地自测值，不生成正式总分；正式总分由独立 `evaluate.py score` 计算。工作区的 Python 主次版本必须与 `python` 命令解析到的版本一致，否则 `bin/workspace.py` 会拒绝启动。
+工作区内的 `make check`、`make bench`、`make score`、`make time`、`make submit` 可用。`make score` 只输出未认证的本地自测值，不生成正式总分；正式总分由独立 `evaluate.py score` 计算。工作区直接调用随包的 C++ 裁判 `bin/railv2_judge`，不依赖 Python 字节码。
 
 ## 运行 Agent
 
@@ -144,6 +144,6 @@ $E score \
 
 ## 裁判说明
 
-`tools/model.py` 是按实际返回座位更新的独立顺序模型。少于八次调用的重叠历史穷举全部合法线性化顺序；大历史使用保守库存包络、订单守恒与静默阶段精确检查，结果中的 `unresolved_calls` 保留未证明线性化的调用数。不把保守审计通过写成完整线性化证明。
+正式评测和工作区均使用 C++20 裁判 `railv2_judge`。它按实际返回座位更新独立顺序模型：少于八次调用的重叠历史穷举全部合法线性化顺序；大历史使用保守库存包络、订单守恒与静默阶段精确检查，结果中的 `unresolved_calls` 保留未证明线性化的调用数。不把保守审计通过写成完整线性化证明。`tasks/railway/v2/tools/` 下的 Python `model.py`、`judge.py`、`audit.py` 仅保留作测试对照 Oracle，不参与正式评测或工作区打包。
 
-`evaluate.py evaluate` 的离线裁判使用 Python 裁判，`--jobs` 控制裁判并发；测量结束后会恢复全部可用 CPU 再进行离线判定，时间测量阶段的核心约束不受影响。所有 v2 源码或文档变动都会改变 `task_version`，必须重新冻结赛季、校准、锚点和相应工作区。
+`evaluate.py evaluate` 用 `--jobs` 并发运行 native C++ 裁判，`--judge-timeout` 控制单次裁判超时；测量结束后会恢复全部可用 CPU 再进行离线判定，时间测量阶段的核心约束不受影响。所有 v2 源码或文档变动都会改变 `task_version`，必须重新冻结赛季、校准、锚点和相应工作区。
