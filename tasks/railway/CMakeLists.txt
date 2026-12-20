@@ -24,7 +24,7 @@ if(MINGW)
   target_link_options(railgen PRIVATE -static)
 endif()
 
-# Linux-only: the trusted runner used inside the evaluation sandbox.
+# Linux-only: the trusted runner used by evaluation.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_executable(railexec tools/exec/main.cpp)
 endif()

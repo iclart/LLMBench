@@ -91,7 +91,7 @@ python3 tasks/railway/v2/package_workspace.py \
   --out artifacts/workspace --selftest
 ```
 
-工作区内的 `make check`、`make bench`、`make score`、`make time`、`make submit` 可用。`make score` 只输出未认证的本地自测值，不生成正式总分；正式总分由独立 `evaluate.py score` 计算。工作区直接调用随包的 C++ 裁判 `bin/railv2_judge`，不依赖 Python 字节码。
+工作区内的 `make check`、`make bench`、`make score`、`make time`、`make submit` 可用。`make score` 只输出未认证的本地自测值，不生成正式总分；正式总分由独立 `evaluate.py score` 计算。工作区直接调用随包的 C++ 裁判 `bin/railv2_judge`。
 
 ## 运行 Agent
 
@@ -144,6 +144,6 @@ $E score \
 
 ## 裁判说明
 
-正式评测和工作区均使用 C++20 裁判 `railv2_judge`。它按实际返回座位更新独立顺序模型：少于八次调用的重叠历史穷举全部合法线性化顺序；大历史使用保守库存包络、订单守恒与静默阶段精确检查，结果中的 `unresolved_calls` 保留未证明线性化的调用数。不把保守审计通过写成完整线性化证明。`tasks/railway/v2/tools/` 下的 Python `model.py`、`judge.py`、`audit.py` 仅保留作测试对照 Oracle，不参与正式评测或工作区打包。
+正式评测和工作区均使用 C++20 裁判 `railv2_judge`。它按实际返回座位更新独立顺序模型：少于八次调用的重叠历史穷举全部合法线性化顺序；大历史使用保守库存包络、订单守恒与静默阶段精确检查，结果中的 `unresolved_calls` 保留未证明线性化的调用数。不把保守审计通过写成完整线性化证明。
 
-`evaluate.py evaluate` 用 `--jobs` 并发运行 native C++ 裁判，`--judge-timeout` 控制单次裁判超时；测量结束后会恢复全部可用 CPU 再进行离线判定，时间测量阶段的核心约束不受影响。所有 v2 源码或文档变动都会改变 `task_version`，必须重新冻结赛季、校准、锚点和相应工作区。
+`evaluate.py evaluate` 用 `--jobs` 并发运行 C++ 裁判，`--judge-timeout` 控制单次裁判超时；测量结束后会恢复全部可用 CPU 再进行离线判定，时间测量阶段的核心约束不受影响。所有 v2 源码或文档变动都会改变 `task_version`，必须重新冻结赛季、校准、锚点和相应工作区。
