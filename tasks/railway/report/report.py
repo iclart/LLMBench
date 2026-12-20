@@ -9,9 +9,9 @@ up to two levels deep. The report is a directory: index.html (the season's
 leaderboard) and runs/<run>.html (one page per run). Every page is
 self-contained: no network access, no external scripts or styles.
 
-Only standard runs are ranked: strict mode, the standard time limit, scored
-against this season, with the task version and prompt the season was
-prepared with. Other runs get pages and appear in their own sections.
+Only standard runs are ranked: the standard time limit, scored against this
+season, with the task version and prompt the season was prepared with.
+Other runs get pages and appear in their own sections.
 
 --names maps model IDs to display names ({"anthropic/claude-x": "Claude X"}).
 --env-file: every value of 6 or more characters in these KEY=VALUE files is
@@ -229,8 +229,6 @@ def load_run(d, season, names):
     elif not final:
         category = "unscored"
     else:
-        if run.get("mode") != "strict":
-            reasons.append("试跑模式" if run.get("mode") == "trial" else f"模式 {run.get('mode')}")
         if run.get("minutes") != STANDARD_MINUTES:
             reasons.append(f"时限 {run.get('minutes')} 分钟（标准 {STANDARD_MINUTES}）")
         fp = (final.get("season") or {}).get("fingerprint")
@@ -240,8 +238,6 @@ def load_run(d, season, names):
             reasons.append(f"用另一个赛季评分（{(final.get('season') or {}).get('name')}）")
         if final.get("mode") != "full":
             reasons.append("最后一张快照不是完整评测")
-        if final.get("sandbox") == "none":
-            reasons.append("评测时没有沙箱")
         tv, sv = run.get("task_version"), season["meta"].get("task_version")
         if not tv:
             reasons.append("运行记录没有任务版本")

@@ -2,8 +2,8 @@
 """Smoke test for report/report.py.
 
 Prepares a tiny season, fabricates runs with snapshots and session logs (an
-OpenCode run, a manual Claude Code run, a trial run, a reference run and an
-unscored one), scores them with railway_eval.py, builds the report and
+OpenCode run, a manual Claude Code run, a non-standard run, a reference run
+and an unscored one), scores them with railway_eval.py, builds the report and
 checks it: every page exists and embeds valid JSON, nothing loads from the
 network, the planted secrets are redacted, and the runs land in the right
 sections. --keep leaves the work directory for a look in a browser.
@@ -44,7 +44,7 @@ def opencode_messages(t0_ms):
                   "make check: FAILED\n10 min 0 s left before the forced submission\n")
     check_ok = "\n".join(f"== {s}: 4 threads, judged\nrailjudge: ok, {n} calls/s, p99 80.5 us"
                          for s, n in (("daily", 120000), ("spring", 210000), ("refund_wave", 150000)))
-    check_ok += "\nmake check: all scenarios passed\n90 min 0 s left before the forced submission\n"
+    check_ok += "\nmake check: all scenarios passed\n60 min 0 s left before the forced submission\n"
     return [
         {"id": "msg_u1", "type": "user", "time": {"created": m}, "text": "（提示词）"},
         step(1, m + 1000, [{"type": "reasoning", "text": "先读规格。"}, {"type": "text", "text": "我先读 TASK.md。"},
@@ -133,23 +133,23 @@ def main():
               "events": [{"t_min": 30, "kind": "snapshot", "name": "030"}, {"t_min": 30, "kind": "notice", "left_min": 75},
                          {"t_min": 31, "kind": "resume", "n": 1}, {"t_min": 31, "kind": "submitted"}]}
     make_run(runs, "oc-model-a-1", {**common, "tool": "opencode", "tool_version": "2.0.30", "model": "fake/model-a",
-                                    "mode": "strict", "elapsed_min": 31, "end_reason": "submitted",
+                                    "elapsed_min": 31, "end_reason": "submitted",
                                     "usage": {"cost": 0.2, "input": 140000, "output": 3200}},
              [("030", stub), ("031_final", good)], messages=opencode_messages(t0))
     make_run(runs, "oc-model-a-2", {**common, "tool": "opencode", "tool_version": "2.0.31", "model": "fake/model-a",
-                                    "mode": "strict", "elapsed_min": 105, "end_reason": "deadline",
+                                    "elapsed_min": 75, "end_reason": "deadline",
                                     "usage": {"cost": 0.3, "input": 150000, "output": 4000}},
-             [("030", base), ("105_final", stub)], messages=opencode_messages(t0))
+             [("030", base), ("075_final", stub)], messages=opencode_messages(t0))
     cc = make_run(runs, "cc-model-b", {**common, "tool": "claude-code", "tool_version": "2.1.0", "manual": True,
-                                       "model": "anthropic/model-b", "variant": "high", "mode": "strict",
-                                       "elapsed_min": 90, "end_reason": "submitted", "usage": None},
-                  [("030", base), ("090_final", base)], transcript=claude_code_log(t0))
-    make_run(runs, "trial-model-c", {**common, "tool": "opencode", "model": "fake/model-c", "mode": "trial",
-                                     "elapsed_min": 105, "end_reason": "deadline"}, [("105_final", base)])
-    make_run(runs, "unscored-model-d", {**common, "tool": "opencode", "model": "fake/model-d", "mode": "strict",
-                                        "elapsed_min": 105, "end_reason": "deadline"}, [("105_final", base)])
+                                       "model": "anthropic/model-b", "variant": "high",
+                                       "elapsed_min": 60, "end_reason": "submitted", "usage": None},
+                  [("030", base), ("060_final", base)], transcript=claude_code_log(t0))
+    make_run(runs, "nonstandard-model-c", {**common, "tool": "opencode", "model": "fake/model-c", "minutes": 60,
+                                           "elapsed_min": 60, "end_reason": "deadline"}, [("060_final", base)])
+    make_run(runs, "unscored-model-d", {**common, "tool": "opencode", "model": "fake/model-d",
+                                        "elapsed_min": 75, "end_reason": "deadline"}, [("075_final", base)])
     make_run(runs, "ref-baseline", {**ver, "tool": "reference", "engine": "baseline", "model": "reference/baseline",
-                                    "mode": "reference", "minutes": None, "elapsed_min": 0.1, "end_reason": "submitted"},
+                                    "minutes": None, "elapsed_min": 0.1, "end_reason": "submitted"},
              [("000", stub), ("001_final", base)])
 
     run([py, TASK / "agent/run_manual.py", "attach", "--out", cc, "--transcript", "claude-code", cc / "logs/session.jsonl"],
@@ -171,7 +171,6 @@ def main():
                 run(ev + ["evaluate", "--season", season, "--src", src, "--out", out] + (["--lite"] if lite else []),
                     f"scoring {d.name}/{snap}", ok=(0, 1))  # 1: a fatal result, still a result
                 res = json.loads(out.read_text())
-                res["sandbox"] = "bwrap"  # stands in for the official sandbox, which CI may lack
                 scored[key] = res
             (d / "results" / f"{snap}.json").write_text(json.dumps(scored[key]))
 
@@ -204,7 +203,7 @@ def main():
     if oc["n"] != 2 or oc["versions"] != ["2.0.30", "2.0.31"]:
         sys.exit(f"OpenCode group should hold both runs and both versions: {oc}")
     cats = {r["dir"]: r["category"] for r in index["others"]}
-    want = {"trial-model-c": "nonstandard", "unscored-model-d": "unscored", "ref-baseline": "reference"}
+    want = {"nonstandard-model-c": "nonstandard", "unscored-model-d": "unscored", "ref-baseline": "reference"}
     if cats != want:
         sys.exit(f"other runs misplaced: {cats}")
     run_page = json.loads(re.search(r'id="data">(.*?)</script>', (report / "runs/oc-model-a-1.html").read_text(), re.S).group(1))
