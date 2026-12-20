@@ -4,6 +4,7 @@
 (function () {
   "use strict";
   const DATA = JSON.parse(document.getElementById("data").textContent);
+  const V2 = DATA.abi_version === 2;
   const app = document.getElementById("app");
   app.textContent = "";
 
@@ -60,6 +61,10 @@
     q_overnight: "查询：跨日", q_none: "查询：无方案", q_invalid: "查询：非法请求", b_invalid: "订票：非法请求",
     b_capacity: "订票：容量", b_interval: "订票：区间复用", b_multileg: "订票：多程原子性", b_seats: "订票：座位合法性",
     b_crossline: "订票：跨线车次", refund: "退票", refund_multileg: "退票：多程订单",
+  };
+  const FUNC2 = {
+    realtime_query: "实时查询", partial_and_exchange: "部分退票与改签", reuse_and_rollback: "座位复用与回滚",
+    multileg_rollback: "多程原子回滚", cross_day_and_fragments: "跨日与碎片", concurrency: "并发",
   };
   const keyLabel = (k) => { const [sc, t] = k.split("/"); return `${SCEN[sc] || sc} · ${t.slice(1)} 线程`; };
   const STATUS = {
@@ -509,7 +514,7 @@
   function renderIndex() {
     const S = DATA.season, groups = DATA.groups;
     app.append(el("header", { class: "top" },
-      el("div", {}, el("h1", {}, `LLMBench 铁路订票 · 赛季 ${S.name}`),
+      el("div", {}, el("h1", {}, `LLMBench 铁路订票${V2 ? " ABI 2" : ""} · 赛季 ${S.name}`),
         el("div", { class: "sub" }, `${groups.length} 个参赛单位 · ${groups.reduce((a, g) => a + g.n, 0)} 次正式运行 · 赛季准备于 ${S.created || "–"} · 指纹 ${S.fingerprint}`)),
       el("div", { class: "spacer" }), themeButton()));
     app.append(el("nav", { class: "toc" }, [["board", "排行"], ["table", "汇总表"], ["heat", "分项"], ["cost", "分数与费用"], ["time", "分数随时间"], ["others", "其他运行"], ["season", "赛季信息"]]
@@ -519,30 +524,37 @@
       `正式运行需要：时限 ${DATA.standard_minutes} 分钟、用本赛季评分、任务包和提示词版本与赛季一致。其他运行列在“其他运行”里。`));
 
     app.append(section("board", "排行",
-      note(`点 = 平均分，横线 = 最差到最好，短竖线 = 每次运行（空心表示该次有场景判错、崩溃或超内存，这些场景的性能记 −100）。总分 = 性能 65% + 功能 10% + 周转量 12% + 偏好 8% + 内存 5%；和强参考完全一样的实现得 ${fmt(DATA.ref_total)} 分，可以超过 100，也可以是负分（比基线慢、超时或判错）。`),
+      note(V2
+        ? `点 = 平均分，横线 = 最差到最好，短竖线 = 每次运行（空心表示该次有场景判错、崩溃或超内存，故障场景性能记 −100）。总分 = 性能 72% + 功能 10% + 偏好 10% + 内存 8%；和强参考完全一样的实现得 ${fmt(DATA.ref_total)} 分，也可以超过 100 或是负分。`
+        : `点 = 平均分，横线 = 最差到最好，短竖线 = 每次运行（空心表示该次有场景判错、崩溃或超内存，这些场景的性能记 −100）。总分 = 性能 65% + 功能 10% + 周转量 12% + 偏好 8% + 内存 5%；和强参考完全一样的实现得 ${fmt(DATA.ref_total)} 分，可以超过 100，也可以是负分（比基线慢、超时或判错）。`),
       card(groups.length ? dotWhisker(groups) : note("无数据"))));
 
     const anyCost = groups.some((g) => g.cost);
     const ends = (g) => Object.entries(g.ends).map(([k, v]) => `${END[k] || k}×${v}`).join(" ");
-    app.append(section("table", "汇总表", card(table([
+    const summaryHeaders = [
       { label: "#", num: true, sort: (g) => g.rank }, { label: "参赛单位", sort: (g) => g.label },
       { label: "n", num: true, sort: (g) => g.n }, { label: "平均", num: true, sort: (g) => g.mean },
       { label: "最差", num: true, sort: (g) => g.min }, { label: "最好", num: true, sort: (g) => g.max },
       { label: "性能", num: true, sort: (g) => g.perf }, { label: "功能", num: true, sort: (g) => g.functional },
-      { label: "周转量", num: true, sort: (g) => g.transport }, { label: "偏好", num: true, sort: (g) => g.pref },
+      ...(V2 ? [] : [{ label: "周转量", num: true, sort: (g) => g.transport }]),
+      { label: "偏好", num: true, sort: (g) => g.pref },
       { label: "内存", num: true, sort: (g) => g.memory },
       { label: "通过率", num: true, sort: (g) => g.pass_rate, title: "9 组测量中没有失败（判错、崩溃、超内存、致命错误、满足率门槛）的比例；超时不算失败" },
       { label: "平均用时", num: true, sort: (g) => g.elapsed }, { label: "结束方式" },
       { label: "平均费用", num: true, sort: (g) => g.cost }, { label: "分 / 美元", num: true, sort: (g) => g.per_usd },
-      { label: "平均 token", num: true, sort: (g) => g.tokens }, { label: "工具版本" }],
+      { label: "平均 token", num: true, sort: (g) => g.tokens }, { label: "工具版本" }];
+    app.append(section("table", "汇总表", card(table(summaryHeaders,
       groups.map((g, i) => (g.rank = i + 1, {
         data: g, cells: [i + 1,
           el("span", {}, el("span", { class: "key", style: `background:${slotVar(g.slot)}` }), g.label, g.manual ? el("span", { class: "chip", style: "margin-left:6px" }, "人工") : null),
-          g.n, fmt(g.mean), fmt(g.min), fmt(g.max), fmt(g.perf), fmt(g.functional), fmt(g.transport), fmt(g.pref), fmt(g.memory), fmt(g.pass_rate * 100, 0) + "%",
+          g.n, fmt(g.mean), fmt(g.min), fmt(g.max), fmt(g.perf), fmt(g.functional),
+          ...(V2 ? [] : [fmt(g.transport)]), fmt(g.pref), fmt(g.memory), fmt(g.pass_rate * 100, 0) + "%",
           fmtMin(g.elapsed), ends(g), fmtUsd(g.cost), g.per_usd ? fmt(g.per_usd) : "–", compact(g.tokens),
           el("span", {}, g.versions.join(", ") || "–", g.versions.length > 1 ? el("span", { class: "chip fail", title: "这一组的运行用了不同版本的工具", style: "margin-left:4px" }, "多版本") : null)],
       }))),
-      note("总分 = 性能 65% + 功能 10% + 周转量 12% + 偏好 8% + 内存 5%。性能：0 = 基线，100 = 强参考，比基线慢为负，失败的测量 −100。功能：功能测试集各类别通过率的平均。周转量：与强参考持平 70 分，少 7% 为 0，多 3% 为满分 100。内存：不超过强参考 100 分，4 倍及以上 0 分。通过率 = 9 组测量中没有被清零的比例（判错、崩溃、超内存，或订票满足率低于强参考的 85%）。分 / 美元 = 平均分 ÷ 平均费用。点击表头排序。"))));
+      note(V2
+        ? "总分 = 性能 72% + 功能 10% + 偏好 10% + 内存 8%。性能分 = 9 组测量得分（吞吐 70% + 四类接口 p99 均值 30%）的等权平均，0 = 基线、100 = 强参考，单项最多 150 分，失败或质量门槛不满足记 −100。功能分 = 功能用例分类通过率均值。偏好 = 单线程静默阶段靠窗/同行满足率与强参考之比。内存 = 按峰值比计算：不超过强参考 100 分，达到 4 倍为 0 分。通过率 = 9 组测量中未被清零的比例；分 / 美元 = 平均分 ÷ 平均费用。点击表头排序。"
+        : "总分 = 性能 65% + 功能 10% + 周转量 12% + 偏好 8% + 内存 5%。性能：0 = 基线，100 = 强参考，比基线慢为负，失败的测量 −100。功能：功能测试集各类别通过率的平均。周转量：与强参考持平 70 分，少 7% 为 0，多 3% 为满分 100。内存：不超过强参考 100 分，4 倍及以上 0 分。通过率 = 9 组测量中没有被清零的比例（判错、崩溃、超内存，或订票满足率低于强参考的 85%）。分 / 美元 = 平均分 ÷ 平均费用。点击表头排序。"))));
 
     // heatmap
     const keys = DATA.keys;
@@ -558,18 +570,22 @@
             (failed ? "✗ " : "") + fmt(g.heat[k], 0));
         })))));
     app.append(section("heat", "分项得分", card(el("div", { class: "scroll-x" }, heat),
-      note("每格是该组测量的平均性能分（0 = 基线，100 = 强参考，比基线慢为负，最低 −100）。✗ 表示至少一次运行在该组被清零（判错、崩溃、超内存、致命错误，或订票满足率低于强参考的 85%）；超时也记 −100，但不标 ✗。颜色越深分数越高，100 以上同色。"))));
+      note(V2
+        ? "每格是该组测量的平均性能分（0 = 基线，100 = 强参考，比基线慢为负，最低 −100，单项最高 150）。✗ 表示至少一次运行在该组被清零或判错（订票满足率低于强参考 85%、裁判或执行失败等）。颜色越深分数越高，100 以上同色。"
+        : "每格是该组测量的平均性能分（0 = 基线，100 = 强参考，比基线慢为负，最低 −100）。✗ 表示至少一次运行在该组被清零（判错、崩溃、超内存、致命错误，或订票满足率低于强参考的 85%）；超时也记 −100，但不标 ✗。颜色越深分数越高，100 以上同色。"))));
 
     const pts = groups.filter((g) => g.cost > 0).map((g) => ({ x: g.cost, y: g.mean, label: g.label, slot: g.slot, per: g.per_usd }));
     app.append(section("cost", "分数与费用", card(pts.length ? scatter(pts) : note("没有费用数据（OpenCode 自定义提供商未配置价格，或人工模式未填写费用）。"),
       pts.length ? note("横轴是每次运行的平均费用（对数刻度），越靠左上越划算。") : null)));
 
     app.append(section("time", "分数随时间", card(lineChart({
-      series: groups.map((g) => ({ name: g.label, color: slotVar(g.slot), points: g.curve, step: true })),
+      series: groups.map((g) => ({ name: g.label, color: slotVar(g.slot), points: g.curve, step: !V2, markers: V2 })),
       x: { min: 0, max: DATA.standard_minutes, fmt: (v) => `${v}`, label: "分钟", unit: " 分钟" }, y: { min: Math.min(0, ...groups.flatMap((g) => g.curve.map((p) => p[1]))), label: "平均分", fmt: (v) => compact(v) },
       refs: [{ y: DATA.ref_total, label: "强参考" }], height: 280, fmtTip: (s, p) => fmt(p[1]),
-      table: { headers: ["分钟", ...groups.map((g) => g.label)], rows: (groups[0]?.curve || []).map((p, i) => [p[0], ...groups.map((g) => fmt(g.curve[i][1]))]) },
-    }), note("每个参赛单位各次运行在同一时刻的快照得分取平均。中间快照用精简评测（只测 4 线程），最后一张是完整评测，两者不完全可比。"))));
+      table: { headers: ["分钟", ...groups.map((g) => g.label)], rows: (groups[0]?.curve || []).map((p, i) => [p[0], ...groups.map((g) => fmt(g.curve[i]?.[1]))]) },
+    }), note(V2
+      ? "ABI 2 只对最终快照进行完整隐藏赛季评测；横轴是交卷用时，纵轴是平均总分。"
+      : "每个参赛单位各次运行在同一时刻的快照得分取平均。中间快照用精简评测（只测 4 线程），最后一张是完整评测，两者不完全可比。"))));
 
     const others = DATA.others;
     const cat = { nonstandard: "非标准运行", reference: "参考实现", unscored: "未评分" };
@@ -581,17 +597,33 @@
         r.category === "unscored" ? "还没有评分结果" : r.reasons.join("；") || "–"] }))) : note("无"))));
 
     const w = S.world || {}, mach = S.machine || {};
+    const anchorHeaders = V2 ? [
+      { label: "测量" }, { label: "基线吞吐", num: true }, { label: "强参考吞吐", num: true },
+      { label: "基线内存", num: true }, { label: "强参考内存", num: true },
+      { label: "查询 p99（基线 / 强参考）", num: true }, { label: "订票 p99（基线 / 强参考）", num: true },
+      { label: "改签 p99（基线 / 强参考）", num: true }, { label: "退票 p99（基线 / 强参考）", num: true }]
+      : [{ label: "测量" }, { label: "基线吞吐", num: true }, { label: "基线查询 p99", num: true }, { label: "基线订票 p99", num: true }, { label: "基线用时", num: true },
+        { label: "强参考吞吐", num: true }, { label: "强参考查询 p99", num: true }, { label: "强参考订票 p99", num: true }];
+    const anchorCells = (a) => V2 ? [
+      keyLabel(a.key), compact(a.baseline_throughput) + "/s", compact(a.strong_throughput) + "/s",
+      isNum(a.baseline_engine_mb) ? fmt(a.baseline_engine_mb, 0) + " MB" : "–",
+      isNum(a.strong_engine_mb) ? fmt(a.strong_engine_mb, 0) + " MB" : "–",
+      `${fmtUs(a.baseline_query_p99_ns / 1e3)} / ${fmtUs(a.strong_query_p99_ns / 1e3)}`,
+      `${fmtUs(a.baseline_book_p99_ns / 1e3)} / ${fmtUs(a.strong_book_p99_ns / 1e3)}`,
+      `${fmtUs(a.baseline_exchange_p99_ns / 1e3)} / ${fmtUs(a.strong_exchange_p99_ns / 1e3)}`,
+      `${fmtUs(a.baseline_refund_p99_ns / 1e3)} / ${fmtUs(a.strong_refund_p99_ns / 1e3)}`]
+      : [keyLabel(a.key), compact(a.baseline_throughput) + "/s", fmtUs(a.baseline_query_p99_ns / 1e3), fmtUs(a.baseline_book_p99_ns / 1e3),
+        fmt(a.baseline_wall_s, a.baseline_wall_s < 10 ? 1 : 0) + " s", compact(a.strong_throughput) + "/s", fmtUs(a.strong_query_p99_ns / 1e3), fmtUs(a.strong_book_p99_ns / 1e3)];
     app.append(section("season", "赛季信息", card(
       el("div", { class: "tiles" },
         tile("车站", fmtInt(w.stations)), tile("线路", fmtInt(w.lines)), tile("车次", fmtInt(w.trains)),
-        ...Object.entries(S.intents || {}).map(([k, v]) => tile(`${SCEN[k] || k} 意图数`, compact(v)))),
-      el("p", { class: "note" }, `评测机：${mach.cpu || "–"}，${mach.logical_cpus || "–"} 个逻辑核；${mach.distro || mach.os || "–"}；${mach.compiler || "–"}；测量用 CPU ${S.cpus || "–"}；任务版本 ${S.task_version || "–"}。`),
+        ...Object.entries(S.intents || {}).map(([k, v]) => tile(`${SCEN[k] || k} ${V2 ? "调用数" : "意图数"}`, compact(v)))),
+      el("p", { class: "note" }, `评测机：${mach.cpu || "–"}，${mach.logical_cpus || "–"} 个逻辑核；${mach.distro || mach.os || "–"}；${mach.compiler || "–"}；测量用 CPU ${S.cpus || "–"}；任务版本 ${S.task_version || "–"}${V2 && S.visibility ? `；赛季可见性 ${S.visibility}` : ""}。`),
       el("h3", {}, "锚点"),
-      table([{ label: "测量" }, { label: "基线吞吐", num: true }, { label: "基线查询 p99", num: true }, { label: "基线订票 p99", num: true }, { label: "基线用时", num: true },
-        { label: "强参考吞吐", num: true }, { label: "强参考查询 p99", num: true }, { label: "强参考订票 p99", num: true }],
-      S.anchors.map((a) => ({ data: a, cells: [keyLabel(a.key), compact(a.baseline_throughput) + "/s", fmtUs(a.baseline_query_p99_ns / 1e3), fmtUs(a.baseline_book_p99_ns / 1e3),
-        fmt(a.baseline_wall_s, a.baseline_wall_s < 10 ? 1 : 0) + " s", compact(a.strong_throughput) + "/s", fmtUs(a.strong_query_p99_ns / 1e3), fmtUs(a.strong_book_p99_ns / 1e3)] }))),
-      note("吞吐 = 每秒完成的调用数。分数按与强参考之比 r 的幂曲线计：基线 0 分、强参考 100 分，r = 0.5 约 69 分（强参考是基线 250 倍时），单项最多 150 分；比基线慢为负分，最低 −100，超时、判错的测量也记 −100。"))));
+      table(anchorHeaders, S.anchors.map((a) => ({ data: a, cells: anchorCells(a) }))),
+      note(V2
+        ? "吞吐 = 每秒完成的调用数；内存为扣除压测器开销后的引擎峰值内存。性能分按与强参考之比 r 的幂曲线计：基线 0 分、强参考 100 分，单项最多 150 分，比基线慢为负、最低 −100，失败或质量门槛不满足记 −100。"
+        : "吞吐 = 每秒完成的调用数。分数按与强参考之比 r 的幂曲线计：基线 0 分、强参考 100 分，r = 0.5 约 69 分（强参考是基线 250 倍时），单项最多 150 分；比基线慢为负分，最低 −100，超时、判错的测量也记 −100。"))));
   }
 
   // ------------------------------------------------------------ run page
@@ -601,21 +633,25 @@
       el("div", {}, el("div", { class: "sub" }, el("a", { href: DATA.index }, `← 赛季 ${DATA.season.name}`)),
         el("h1", {}, R.label), el("div", { class: "sub" }, `${R.dir} · ${R.manual ? "人工 · " : ""}开始于 ${R.start || "–"}`)),
       el("div", { class: "spacer" }), themeButton()));
-    const toc = [["overview", "概览"], ["curve", "得分曲线"], ["measure", "测量"], ["dist", "延迟与吞吐"], ["correct", "正确性"], ["activity", "Agent 活动"], ["code", "代码"], ["transcript", "会话记录"]];
+    const toc = V2
+      ? [["overview", "概览"], ["curve", "得分曲线"], ["measure", "测量"], ["dist", "延迟与吞吐"], ["audit", "裁判审计"], ["correct", "正确性"], ["activity", "Agent 活动"], ["code", "代码"], ["transcript", "会话记录"]]
+      : [["overview", "概览"], ["curve", "得分曲线"], ["measure", "测量"], ["dist", "延迟与吞吐"], ["correct", "正确性"], ["activity", "Agent 活动"], ["code", "代码"], ["transcript", "会话记录"]];
     app.append(el("nav", { class: "toc" }, toc.map(([id, t]) => el("a", { href: "#" + id }, t))));
 
     const banners = [];
     if (F?.fatal) banners.push(el("div", { class: "banner crit" }, el("strong", {}, "致命错误，总分 −65："), FATAL[F.fatal] || F.fatal));
     if (F?.needs_review) banners.push(el("div", { class: "banner warn" }, el("strong", {}, "需要人工复核："), "静态扫描发现可疑用法，见“正确性”一节。"));
     if (R.category === "nonstandard") banners.push(el("div", { class: "banner info" }, el("strong", {}, "非标准运行，不参与排名："), R.reasons.join("；")));
-    if (R.category === "unscored") banners.push(el("div", { class: "banner info" }, el("strong", {}, "还没有评分结果。"), "用 railway_eval.py snapshots 评分后重新生成报告。"));
+    if (R.category === "unscored") banners.push(el("div", { class: "banner info" }, el("strong", {}, "还没有评分结果。"), V2 ? "用 evaluate.py evaluate --src 评测并传入 --evaluation 后重新生成报告。" : "用 railway_eval.py snapshots 评分后重新生成报告。"));
     if (R.category === "reference") banners.push(el("div", { class: "banner info" }, el("strong", {}, "参考实现空跑："), "用来核对整条流程，不参与排名。"));
     app.append(...banners);
 
     const u = R.usage || {};
     const st = A?.stats || {};
     app.append(section("overview", "概览", el("div", { class: "tiles" },
-      tile("总分", F ? fmt(F.total) : "–", F ? `性能 ${fmt(F.performance)} · 功能 ${fmt(F.functional)} · 周转量 ${fmt(F.transport)} · 偏好 ${fmt(F.preference)} · 内存 ${fmt(F.memory)}` : null, true),
+      tile("总分", F ? fmt(F.total) : "–", F ? (V2
+        ? `性能 ${fmt(F.performance)} · 功能 ${fmt(F.functional)} · 偏好 ${fmt(F.preference)} · 内存 ${fmt(F.memory)}`
+        : `性能 ${fmt(F.performance)} · 功能 ${fmt(F.functional)} · 周转量 ${fmt(F.transport)} · 偏好 ${fmt(F.preference)} · 内存 ${fmt(F.memory)}`) : null, true),
       tile("结束方式", END[R.end_reason] || R.end_reason || "–", `用时 ${fmtMin(R.elapsed_min)}`),
       tile("续跑次数", R.resumes ?? "–"),
       tile("费用", fmtUsd(u.cost), u.source === "manual" ? "人工填写" : null),
@@ -631,79 +667,163 @@
     const vlines = evs.filter((e) => EVL[e.kind]).map((e) => ({ x: e.t_min, label: EVL[e.kind] }));
     const curve = R.curve || [];
     const curveCard = card(curve.length ? lineChart({
-      series: [{ name: "快照得分（隐藏负载）", color, points: curve.map((p) => [p.t, p.total, p]), step: true, markers: true, extendTo: Math.max(R.elapsed_min || 0, ...curve.map((p) => p.t)),
+      series: [{ name: "快照得分（隐藏负载）", color, points: curve.map((p) => [p.t, p.total, p]), step: !V2, markers: true,
+        extendTo: V2 ? null : Math.max(R.elapsed_min || 0, ...curve.map((p) => p.t)),
         hollow: (p) => p[2].mode !== "full" }],
       x: { min: 0, max: Math.max(R.minutes || DATA.standard_minutes, R.elapsed_min || 0), label: "分钟", unit: " 分钟", fmt: (v) => `${Math.round(v)}` },
       y: { min: Math.min(0, ...curve.map((p) => p.total)), label: "总分" }, refs: [{ y: DATA.ref_total, label: "强参考" }], vlines, height: 240, legend: false,
       fmtTip: (s, p) => `${fmt(p[1])}（${p[2].name}，${p[2].mode === "full" ? "完整评测" : "精简评测"}）`,
       table: { headers: ["快照", "分钟", "总分", "评测"], rows: curve.map((p) => [p.name, fmt(p.t), fmt(p.total), p.mode]) },
-    }) : note("没有评分结果"), note("实心点 = 完整评测，空心点 = 精简评测（只测 4 线程），两者不完全可比。竖线是时间提醒、续跑和交卷 / 收卷。"));
+    }) : note("没有评分结果"), note(V2
+      ? "ABI 2 正式流程只对最终快照做完整隐藏赛季评测；实心点 = 最终快照，竖线是时间提醒、续跑和交卷 / 收卷。"
+      : "实心点 = 完整评测，空心点 = 精简评测（只测 4 线程），两者不完全可比。竖线是时间提醒、续跑和交卷 / 收卷。"));
     const checks = A?.checks || [];
     let checkCard = null;
     if (checks.length) {
       const sc = ["daily", "spring", "refund_wave"];
-      checkCard = card(el("h3", {}, "Agent 自测：make check 的公开场景吞吐"), lineChart({
-        series: sc.map((s, i) => ({ name: SCEN[s], color: `var(--s${i + 1})`, markers: true,
-          points: checks.filter((c) => c.scenarios[s]).map((c) => [c.t, c.scenarios[s].throughput, c]), hollow: (p) => !p[2].scenarios[s].ok })),
-        x: { min: 0, max: Math.max(R.minutes || DATA.standard_minutes, R.elapsed_min || 0), label: "分钟", unit: " 分钟", fmt: (v) => `${Math.round(v)}` },
-        y: { log: true, label: "调用/秒（对数）" }, height: 220, fmtTip: (s, p) => `${compact(p[1])}/s${p[2].passed ? "" : "（本次未全部通过）"}`,
-        table: { headers: ["分钟", "通过", ...sc.map((s) => SCEN[s] + " 吞吐")], rows: checks.map((c) => [fmt(c.t), c.passed ? "是" : "否", ...sc.map((s) => c.scenarios[s] ? fmtInt(c.scenarios[s].throughput) : "–")]) },
-      }), note("来自 Agent 在工作区里运行的 make check（公开负载、4 线程），只用来解释过程，从不参与评分；数据由 Agent 的工作区产生，理论上可被伪造。空心点 = 该场景判错。"),
-      el("p", { class: "note" }, `共 ${checks.length} 次 make check，通过 ${checks.filter((c) => c.passed).length} 次。`));
+      if (V2) {
+        const rows = checks.map((c) => {
+          const cases = Object.entries(c.cases || {});
+          const passed = cases.filter(([, v]) => v.passed === v.total).length;
+          const failed = cases.filter(([, v]) => v.passed !== v.total).map(([k]) => FUNC2[k] || k);
+          return { data: c, cells: [fmtMin(c.t), c.passed ? el("span", { class: "status" }, "✓ 通过") : el("span", { style: "color:var(--st-crit)" }, "✗ 未通过"),
+            `${passed} / ${cases.length || "–"}`, c.crashes ?? "–", failed.join("、") || "–"] };
+        });
+        checkCard = card(el("h3", {}, "Agent 自测：make check 记录"),
+          table([{ label: "时刻", num: true }, { label: "结果" }, { label: "功能用例", num: true }, { label: "崩溃", num: true }, { label: "失败用例" }], rows),
+          note("来自 Agent 在工作区里运行的 make check（公开负载：6 类功能用例 + 3 个场景 4 线程压测），只用来解释过程，从不参与评分；数据由 Agent 的工作区产生，理论上可被伪造。"),
+          el("p", { class: "note" }, `共 ${checks.length} 次 make check，通过 ${checks.filter((c) => c.passed).length} 次。`));
+      } else {
+        checkCard = card(el("h3", {}, "Agent 自测：make check 的公开场景吞吐"), lineChart({
+          series: sc.map((s, i) => ({ name: SCEN[s], color: `var(--s${i + 1})`, markers: true,
+            points: checks.filter((c) => c.scenarios[s]).map((c) => [c.t, c.scenarios[s].throughput, c]), hollow: (p) => !p[2].scenarios[s].ok })),
+          x: { min: 0, max: Math.max(R.minutes || DATA.standard_minutes, R.elapsed_min || 0), label: "分钟", unit: " 分钟", fmt: (v) => `${Math.round(v)}` },
+          y: { log: true, label: "调用/秒（对数）" }, height: 220, fmtTip: (s, p) => `${compact(p[1])}/s${p[2].passed ? "" : "（本次未全部通过）"}`,
+          table: { headers: ["分钟", "通过", ...sc.map((s) => SCEN[s] + " 吞吐")], rows: checks.map((c) => [fmt(c.t), c.passed ? "是" : "否", ...sc.map((s) => c.scenarios[s] ? fmtInt(c.scenarios[s].throughput) : "–")]) },
+        }), note("来自 Agent 在工作区里运行的 make check（公开负载、4 线程），只用来解释过程，从不参与评分；数据由 Agent 的工作区产生，理论上可被伪造。空心点 = 该场景判错。"),
+        el("p", { class: "note" }, `共 ${checks.length} 次 make check，通过 ${checks.filter((c) => c.passed).length} 次。`));
+      }
     }
     app.append(section("curve", "得分曲线", curveCard, checkCard));
 
     // measurements
     const M = DATA.measurements;
     if (M) {
-      const maxScore = Math.max(110, ...M.map((r) => r.score));
-      app.append(section("measure", "测量明细", card(table([
-        { label: "测量", sort: (r) => r.key }, { label: "状态", sort: (r) => r.status }, { label: "得分", num: true, sort: (r) => r.score },
-        { label: "", cls: "bar-cell" }, { label: "吞吐分", num: true, sort: (r) => r.thr_score }, { label: "延迟分", num: true, sort: (r) => r.lat_score },
-        { label: "吞吐", num: true, sort: (r) => r.throughput }, { label: "基线 / 强参考", num: true },
-        { label: "查询 p99", num: true, sort: (r) => r.query_p99_us }, { label: "订票 p99", num: true, sort: (r) => r.book_p99_us },
-        { label: "init", num: true, sort: (r) => r.init_s }, { label: "峰值内存", num: true, sort: (r) => r.maxrss_mb }, { label: "重复", num: true }],
-      M.map((r) => {
-        const reps = r.repeats || [];
-        const thrRange = reps.length > 1 ? `${compact(Math.min(...reps.map((x) => x.throughput)))}–${compact(Math.max(...reps.map((x) => x.throughput)))}` : "";
-        return { data: r, cells: [keyLabel(r.key), statusChip(r.status), fmt(r.score),
-          el("div", { class: "bar-track", title: `${fmt(r.score)} 分` }, el("div", { class: "bar-fill", style: `width:${Math.min(100, Math.max(0, r.score) / maxScore * 100)}%;background:${color}` }),
-            el("div", { class: "bar-ref", style: `left:${100 / maxScore * 100}%` })),
-          fmt(r.thr_score), fmt(r.lat_score),
-          el("span", { title: thrRange ? `各次重复：${thrRange}/s` : "" }, isNum(r.throughput) ? compact(r.throughput) + "/s" : "–"),
-          el("span", { class: "muted" }, `${compact(r.base.throughput)} / ${compact(r.strong.throughput)}`),
-          el("span", { title: `基线 ${fmtUs(r.base.query_p99_us)}，强参考 ${fmtUs(r.strong.query_p99_us)}` }, fmtUs(r.query_p99_us)),
-          el("span", { title: `基线 ${fmtUs(r.base.book_p99_us)}，强参考 ${fmtUs(r.strong.book_p99_us)}` }, fmtUs(r.book_p99_us)),
-          isNum(r.init_s) ? fmt(r.init_s, 2) + " s" : "–",
-          el("span", { title: r.mem_limit_mb ? `上限 ${fmtInt(r.mem_limit_mb)} MB` : "" }, isNum(r.maxrss_mb) ? `${fmtInt(r.maxrss_mb)} MB` : "–"),
-          el("span", { title: thrRange ? `吞吐 ${thrRange}/s` : "" }, r.runs ?? "–")] };
-      })), note("得分条的竖线是 100 分（强参考）。吞吐、p99 取多次重复的中位数；悬停可看各次重复的范围和参考值。峰值内存包含压测器自身的占用。"),
-        DATA.build ? el("p", { class: "note" }, `编译 ${fmt(DATA.build.compile_s, 1)} s，二进制 ${compact(DATA.build.binary_bytes)}B（含压测器）。`) : null)));
+      const scoresInM = M.map((r) => r.score).filter(isNum);
+      const maxScore = Math.max(110, ...scoresInM);
+      if (V2) {
+        app.append(section("measure", "测量明细", card(table([
+          { label: "测量", sort: (r) => r.key }, { label: "状态", sort: (r) => r.status }, { label: "组得分", num: true, sort: (r) => r.score },
+          { label: "", cls: "bar-cell" }, { label: "吞吐分", num: true, sort: (r) => r.thr_score }, { label: "延迟分", num: true, sort: (r) => r.lat_score },
+          { label: "吞吐", num: true, sort: (r) => r.throughput }, { label: "基线 / 强参考", num: true },
+          { label: "查询 p99", num: true, sort: (r) => r.query_p99_us }, { label: "订票 p99", num: true, sort: (r) => r.book_p99_us },
+          { label: "改签 p99", num: true, sort: (r) => r.exchange_p99_us }, { label: "退票 p99", num: true, sort: (r) => r.refund_p99_us },
+          { label: "引擎内存", num: true, sort: (r) => r.engine_mb }, { label: "裁判", sort: (r) => (r.judge?.complete ? 1 : 0) }, { label: "重复", num: true }],
+        M.map((r) => {
+          const reps = r.repeats || [];
+          const thrRange = reps.length > 1 ? `${compact(Math.min(...reps.map((x) => x.throughput)))}–${compact(Math.max(...reps.map((x) => x.throughput)))}` : "";
+          const j = r.judge || {};
+          const judgeText = j.complete ? "完整穷举" : "保守审计";
+          const judgeTitle = j.complete ? "该组重复样本均完成完整线性化穷举" : "大历史使用保守库存包络与静默阶段审计，不代表完整线性化证明";
+          const p99 = (rval, base, strong, op) => el("span", { title: `基线 ${fmtUs(base[op + "_p99_us"])}，强参考 ${fmtUs(strong[op + "_p99_us"])}` }, fmtUs(rval));
+          return { data: r, cells: [keyLabel(r.key), statusChip(r.status), fmt(r.score),
+            el("div", { class: "bar-track", title: `${fmt(r.score)} 分` }, el("div", { class: "bar-fill", style: `width:${Math.min(100, Math.max(0, r.score || 0) / maxScore * 100)}%;background:${color}` }),
+              el("div", { class: "bar-ref", style: `left:${100 / maxScore * 100}%` })),
+            fmt(r.thr_score), fmt(r.lat_score),
+            el("span", { title: thrRange ? `各次重复：${thrRange}/s` : "" }, isNum(r.throughput) ? compact(r.throughput) + "/s" : "–"),
+            el("span", { class: "muted" }, `${compact(r.base.throughput)} / ${compact(r.strong.throughput)}`),
+            p99(r.query_p99_us, r.base, r.strong, "query"), p99(r.book_p99_us, r.base, r.strong, "book"),
+            p99(r.exchange_p99_us, r.base, r.strong, "exchange"), p99(r.refund_p99_us, r.base, r.strong, "refund"),
+            el("span", { title: `进程峰值 ${fmt(r.peak_mb, 1)} MB（含压测器开销）；引擎峰值已扣除校准开销` }, isNum(r.engine_mb) ? `${fmtInt(r.engine_mb)} MB` : "–"),
+            el("span", { class: "muted", title: judgeTitle }, judgeText),
+            el("span", { title: thrRange ? `吞吐 ${thrRange}/s` : "" }, j.runs ?? r.runs ?? "–")] };
+        })), note("组得分 = 0.7 × 吞吐幂曲线分 + 0.3 × 四类接口 p99 幂曲线均值；0 = 基线、100 = 强参考，单项上限 150，失败或满足率门槛不满足记 −100。得分条竖线是 100 分（强参考）。吞吐、p99 为 5 次重复中位数；引擎内存为扣除校准压测器开销后的峰值。"),
+          DATA.build ? el("p", { class: "note" }, `编译 ${fmt(DATA.build.compile_s, 1)} s，二进制 ${compact(DATA.build.binary_bytes)}B。`) : null)));
 
-      // distributions
-      const sel = el("select", { "aria-label": "选择测量" }, DATA.keys.map((k) => el("option", { value: k }, keyLabel(k))));
-      sel.value = "daily/t4";
-      const holder = el("div");
-      const drawDist = () => {
-        holder.textContent = "";
-        const row = M.find((r) => r.key === sel.value), d = row.dist;
-        const runName = "本次运行";
-        const ser = (getter) => [["sub", runName, color], ["base", "基线", "var(--s-other)"], ["strong", "强参考", "var(--ink-2)"]]
-          .map(([k, name, c]) => ({ name, color: c, points: (d[k] && getter(d[k])) || [] })).filter((s) => s.points.length);
-        if (!d.sub) { holder.append(note(row.status === "ok" ? "这组测量没有分布数据（旧版评测）。" : "这组测量没有成功完成，没有分布数据。")); return; }
-        const cdf = (op) => lineChart({ series: ser((x) => x[op]), x: { log: true, label: "延迟（对数）", fmt: (v) => fmtUs(v) },
-          y: { min: 0, max: 1, tight: true, label: "累计比例", fmt: (v) => `${Math.round(v * 100)}%` }, height: 220, snap: false,
-          refs: [{ y: 0.99, label: "p99" }], fmtTip: (s, p) => `${(p[1] * 100).toFixed(1)}% ≤ ${fmtUs(p[0])}` });
-        holder.append(el("div", { class: "grid2" }, card(el("h3", {}, "查询延迟分布"), cdf("query")), card(el("h3", {}, "订票延迟分布"), cdf("book"))));
-        holder.append(card(el("h3", {}, "压测期间的吞吐"), lineChart({ series: ser((x) => x.timeline),
-          x: { min: 0, max: 100, label: "主阶段进度 %", fmt: (v) => `${Math.round(v)}%` }, y: { min: 0, label: "调用/秒" }, height: 220,
-          fmtTip: (s, p) => compact(p[1]) + "/s" }),
-          note("把并发阶段切成 50 段，每段的完成速度。曲线越往后越低，通常说明锁竞争或数据结构随订单增多而变慢。")));
-        if (!d.base && !d.strong) holder.append(note("赛季锚点没有分布数据（用旧版 prepare 准备的赛季），只显示本次运行。"));
-      };
-      sel.addEventListener("change", drawDist);
-      app.append(section("dist", "延迟与吞吐", el("div", { class: "flex" }, el("span", { class: "note" }, "测量："), sel), holder));
-      drawDist();
+        // latency comparison and judge audit
+        app.append(section("dist", "延迟与吞吐", card(el("h3", {}, "四类接口 p99 对比（候选 / 基线 / 强参考）"),
+          table([{ label: "测量" }, { label: "吞吐 候选 / 基线 / 强参考", num: true },
+            { label: "查询 p99", num: true }, { label: "订票 p99", num: true }, { label: "改签 p99", num: true }, { label: "退票 p99", num: true },
+            { label: "延迟分项：查 / 订 / 改 / 退", num: true }],
+          M.map((r) => {
+            const lb = r.latency_by_op || {};
+            const trip = (cand, base, strong) => `${fmtUs(cand)} / ${fmtUs(base)} / ${fmtUs(strong)}`;
+            return { data: r, cells: [keyLabel(r.key),
+              `${compact(r.throughput)} / ${compact(r.base.throughput)} / ${compact(r.strong.throughput)}`,
+              trip(r.query_p99_us, r.base.query_p99_us, r.strong.query_p99_us),
+              trip(r.book_p99_us, r.base.book_p99_us, r.strong.book_p99_us),
+              trip(r.exchange_p99_us, r.base.exchange_p99_us, r.strong.exchange_p99_us),
+              trip(r.refund_p99_us, r.base.refund_p99_us, r.strong.refund_p99_us),
+              [lb.query, lb.book, lb.exchange, lb.refund].map((x) => fmt(x)).join(" / ")] };
+          })),
+          note("ABI 2 C++ 裁判输出吞吐、p99 与静默阶段统计，不生成延迟直方图和时间线；此处列出四类接口 p99 与基线和强参考的对照，以及每类接口的延迟分项得分。"))));
+        app.append(section("audit", "裁判审计", card(table([
+          { label: "测量" }, { label: "重复 ok", num: true }, { label: "精确调用", num: true }, { label: "未证明调用", num: true },
+          { label: "完整线性化", sort: (r) => (r.judge?.complete ? 1 : 0) }, { label: "大历史审计" },
+          { label: "吞吐范围 /s", num: true }, { label: "峰值 RSS / 引擎 MB", num: true }, { label: "错误" }],
+        M.map((r) => {
+          const j = r.judge || {};
+          const reps = (r.repeats || []).map((x) => x.throughput).filter(isNum);
+          const range = (pair) => Array.isArray(pair) ? (pair[0] === pair[1] ? fmtInt(pair[0]) : `${fmtInt(pair[0])}–${fmtInt(pair[1])}`) : "–";
+          const thr = reps.length ? `${compact(Math.min(...reps))}–${compact(Math.max(...reps))}` : "–";
+          const errText = (j.errors || []).join("；");
+          return { data: r, cells: [keyLabel(r.key), `${j.ok_runs ?? "–"} / ${j.runs ?? "–"}`,
+            range(j.exact), range(j.unresolved),
+            j.complete ? el("span", { class: "status" }, "✓ 穷举") : el("span", { class: "muted" }, "保守审计"),
+            j.inventory_complete ? "✓ 完成" : "–",
+            thr, `${fmt(r.peak_mb, 0)} / ${fmt(r.engine_mb, 0)}`,
+            errText ? el("span", { title: errText, style: "color:var(--st-crit)" }, errText.length > 80 ? errText.slice(0, 80) + "…" : errText) : "–"] };
+        })),
+        note("少于八次调用的重叠历史穷举全部合法线性化顺序；大历史使用保守库存包络、订单守恒与静默阶段精确检查。完整线性化为“保守审计”不代表失败，也不代表已经证明任意历史均可线性化；未证明调用数是裁判保留的未证明线性化调用数量。"))));
+      } else {
+        app.append(section("measure", "测量明细", card(table([
+          { label: "测量", sort: (r) => r.key }, { label: "状态", sort: (r) => r.status }, { label: "得分", num: true, sort: (r) => r.score },
+          { label: "", cls: "bar-cell" }, { label: "吞吐分", num: true, sort: (r) => r.thr_score }, { label: "延迟分", num: true, sort: (r) => r.lat_score },
+          { label: "吞吐", num: true, sort: (r) => r.throughput }, { label: "基线 / 强参考", num: true },
+          { label: "查询 p99", num: true, sort: (r) => r.query_p99_us }, { label: "订票 p99", num: true, sort: (r) => r.book_p99_us },
+          { label: "init", num: true, sort: (r) => r.init_s }, { label: "峰值内存", num: true, sort: (r) => r.maxrss_mb }, { label: "重复", num: true }],
+        M.map((r) => {
+          const reps = r.repeats || [];
+          const thrRange = reps.length > 1 ? `${compact(Math.min(...reps.map((x) => x.throughput)))}–${compact(Math.max(...reps.map((x) => x.throughput)))}` : "";
+          return { data: r, cells: [keyLabel(r.key), statusChip(r.status), fmt(r.score),
+            el("div", { class: "bar-track", title: `${fmt(r.score)} 分` }, el("div", { class: "bar-fill", style: `width:${Math.min(100, Math.max(0, r.score) / maxScore * 100)}%;background:${color}` }),
+              el("div", { class: "bar-ref", style: `left:${100 / maxScore * 100}%` })),
+            fmt(r.thr_score), fmt(r.lat_score),
+            el("span", { title: thrRange ? `各次重复：${thrRange}/s` : "" }, isNum(r.throughput) ? compact(r.throughput) + "/s" : "–"),
+            el("span", { class: "muted" }, `${compact(r.base.throughput)} / ${compact(r.strong.throughput)}`),
+            el("span", { title: `基线 ${fmtUs(r.base.query_p99_us)}，强参考 ${fmtUs(r.strong.query_p99_us)}` }, fmtUs(r.query_p99_us)),
+            el("span", { title: `基线 ${fmtUs(r.base.book_p99_us)}，强参考 ${fmtUs(r.strong.book_p99_us)}` }, fmtUs(r.book_p99_us)),
+            isNum(r.init_s) ? fmt(r.init_s, 2) + " s" : "–",
+            el("span", { title: r.mem_limit_mb ? `上限 ${fmtInt(r.mem_limit_mb)} MB` : "" }, isNum(r.maxrss_mb) ? `${fmtInt(r.maxrss_mb)} MB` : "–"),
+            el("span", { title: thrRange ? `吞吐 ${thrRange}/s` : "" }, r.runs ?? "–")] };
+        })), note("得分条的竖线是 100 分（强参考）。吞吐、p99 取多次重复的中位数；悬停可看各次重复的范围和参考值。峰值内存包含压测器自身的占用。"),
+          DATA.build ? el("p", { class: "note" }, `编译 ${fmt(DATA.build.compile_s, 1)} s，二进制 ${compact(DATA.build.binary_bytes)}B（含压测器）。`) : null)));
+
+        // distributions
+        const sel = el("select", { "aria-label": "选择测量" }, DATA.keys.map((k) => el("option", { value: k }, keyLabel(k))));
+        sel.value = "daily/t4";
+        const holder = el("div");
+        const drawDist = () => {
+          holder.textContent = "";
+          const row = M.find((r) => r.key === sel.value), d = row.dist;
+          const runName = "本次运行";
+          const ser = (getter) => [["sub", runName, color], ["base", "基线", "var(--s-other)"], ["strong", "强参考", "var(--ink-2)"]]
+            .map(([k, name, c]) => ({ name, color: c, points: (d[k] && getter(d[k])) || [] })).filter((s) => s.points.length);
+          if (!d.sub) { holder.append(note(row.status === "ok" ? "这组测量没有分布数据（旧版评测）。" : "这组测量没有成功完成，没有分布数据。")); return; }
+          const cdf = (op) => lineChart({ series: ser((x) => x[op]), x: { log: true, label: "延迟（对数）", fmt: (v) => fmtUs(v) },
+            y: { min: 0, max: 1, tight: true, label: "累计比例", fmt: (v) => `${Math.round(v * 100)}%` }, height: 220, snap: false,
+            refs: [{ y: 0.99, label: "p99" }], fmtTip: (s, p) => `${(p[1] * 100).toFixed(1)}% ≤ ${fmtUs(p[0])}` });
+          holder.append(el("div", { class: "grid2" }, card(el("h3", {}, "查询延迟分布"), cdf("query")), card(el("h3", {}, "订票延迟分布"), cdf("book"))));
+          holder.append(card(el("h3", {}, "压测期间的吞吐"), lineChart({ series: ser((x) => x.timeline),
+            x: { min: 0, max: 100, label: "主阶段进度 %", fmt: (v) => `${Math.round(v)}%` }, y: { min: 0, label: "调用/秒" }, height: 220,
+            fmtTip: (s, p) => compact(p[1]) + "/s" }),
+            note("把并发阶段切成 50 段，每段的完成速度。曲线越往后越低，通常说明锁竞争或数据结构随订单增多而变慢。")));
+          if (!d.base && !d.strong) holder.append(note("赛季锚点没有分布数据（用旧版 prepare 准备的赛季），只显示本次运行。"));
+        };
+        sel.addEventListener("change", drawDist);
+        app.append(section("dist", "延迟与吞吐", el("div", { class: "flex" }, el("span", { class: "note" }, "测量："), sel), holder));
+        drawDist();
+      }
 
       // correctness & preference
       const C = DATA.correctness, P = DATA.preference;
@@ -719,33 +839,66 @@
         P.rows.map((r) => ({ data: r, cells: [SCEN[r.scenario], pct(r.window), pct(r.strong_window), pct(r.together), pct(r.strong_together)] }))));
       const Q = DATA.quality;
       const ratio = (a, b) => (isNum(a) && isNum(b) && b > 0 ? a / b : null);
-      const qual = Q && card(el("h3", {}, `订票质量（${Q.threads} 线程运行的主阶段）`), table([
-        { label: "场景" }, { label: "满足率", num: true, title: "买到票的购票请求 ÷ 查询到方案的购票请求" }, { label: "强参考", num: true },
-        { label: "门槛", title: `不低于强参考的 ${fmt(Q.gate * 100, 0)}%，否则整个场景清零` },
-        { label: "周转量（人·分钟）", num: true }, { label: "÷ 强参考", num: true }, { label: "周转量分", num: true },
-        { label: "利用率", num: true, title: "拒绝过订票的车次-日期-席别上，卖出的座位分钟 ÷ 运力（仅展示）" }, { label: "强参考", num: true },
-        { label: "拒售", num: true, title: "返回 Withheld 的订票次数" }],
-        Q.rows.map((r) => {
-          const q = r.q || {}, sq = r.strong || {}, sr = ratio(q.satisfaction, sq.satisfaction);
-          const gate = r.gate ? (r.gate.passed ? el("span", { class: "status" }, `✓ ${pct(r.gate.ratio)}`) : el("span", { class: "status", style: "color:var(--st-crit)" }, `✗ ${pct(r.gate.ratio)}`)) : (isNum(sr) ? pct(sr) : "–");
-          return { data: r, cells: [SCEN[r.scenario], pct(q.satisfaction), pct(sq.satisfaction), gate,
-            compact(q.passenger_minutes), pct(isNum(r.transport_ratio) ? r.transport_ratio : ratio(q.passenger_minutes, sq.passenger_minutes)),
-            fmt(r.transport), pct(q.utilization), pct(sq.utilization), isNum(q.withheld) ? q.withheld : "–"] };
-        })),
-        note(`周转量 = 买到票的旅客人数 × 所查询第一个方案的乘车分钟。与强参考持平得 70 分，少 ${fmt((1 - Q.floor) * 100, 0)}% 为 0 分，多 ${fmt((Q.ceil - 1) * 100, 0)}% 为满分 100。利用率只展示，不计分。`));
+      let qual = null;
+      if (Q) {
+        if (V2) {
+          qual = card(el("h3", {}, `订票质量（${Q.threads} 线程运行的主阶段）`), table([
+            { label: "场景" }, { label: "满足率", num: true, title: "买到票的购票请求 ÷ 查询到方案的购票请求" },
+            { label: "强参考", num: true }, { label: "门槛", title: `不低于强参考的 ${fmt(Q.gate * 100, 0)}%，否则整个场景清零` }],
+          Q.rows.map((r) => {
+            const q = r.q || {}, sq = r.strong || {}, sr = ratio(q.satisfaction, sq.satisfaction);
+            const gate = r.gate ? (r.gate.passed ? el("span", { class: "status" }, `✓ ${pct(r.gate.ratio)}`) : el("span", { class: "status", style: "color:var(--st-crit)" }, `✗ ${pct(r.gate.ratio)}`)) : (isNum(sr) ? pct(sr) : "–");
+            return { data: r, cells: [SCEN[r.scenario], pct(q.satisfaction), pct(sq.satisfaction), gate] };
+          })),
+          note(`满足率门槛：低于强参考的 ${fmt(Q.gate * 100, 0)}% 时整个场景的性能、偏好与内存记 0；偏好使用单线程静默阶段靠窗/同行满足率相对强参考的比值。`));
+        } else {
+          qual = card(el("h3", {}, `订票质量（${Q.threads} 线程运行的主阶段）`), table([
+            { label: "场景" }, { label: "满足率", num: true, title: "买到票的购票请求 ÷ 查询到方案的购票请求" }, { label: "强参考", num: true },
+            { label: "门槛", title: `不低于强参考的 ${fmt(Q.gate * 100, 0)}%，否则整个场景清零` },
+            { label: "周转量（人·分钟）", num: true }, { label: "÷ 强参考", num: true }, { label: "周转量分", num: true },
+            { label: "利用率", num: true, title: "拒绝过订票的车次-日期-席别上，卖出的座位分钟 ÷ 运力（仅展示）" }, { label: "强参考", num: true },
+            { label: "拒售", num: true, title: "返回 Withheld 的订票次数" }],
+          Q.rows.map((r) => {
+            const q = r.q || {}, sq = r.strong || {}, sr = ratio(q.satisfaction, sq.satisfaction);
+            const gate = r.gate ? (r.gate.passed ? el("span", { class: "status" }, `✓ ${pct(r.gate.ratio)}`) : el("span", { class: "status", style: "color:var(--st-crit)" }, `✗ ${pct(r.gate.ratio)}`)) : (isNum(sr) ? pct(sr) : "–");
+            return { data: r, cells: [SCEN[r.scenario], pct(q.satisfaction), pct(sq.satisfaction), gate,
+              compact(q.passenger_minutes), pct(isNum(r.transport_ratio) ? r.transport_ratio : ratio(q.passenger_minutes, sq.passenger_minutes)),
+              fmt(r.transport), pct(q.utilization), pct(sq.utilization), isNum(q.withheld) ? q.withheld : "–"] };
+          })),
+          note(`周转量 = 买到票的旅客人数 × 所查询第一个方案的乘车分钟。与强参考持平得 70 分，少 ${fmt((1 - Q.floor) * 100, 0)}% 为 0 分，多 ${fmt((Q.ceil - 1) * 100, 0)}% 为满分 100。利用率只展示，不计分。`));
+        }
+      }
       const FN = DATA.functional;
-      const func = FN && card(el("h3", {}, `功能测试（${Object.values(FN.categories).reduce((a, c) => a + c.total, 0)} 题${FN.crashes ? `，引擎崩溃 ${FN.crashes} 次` : ""}）`),
-        table([{ label: "类别" }, { label: "通过", num: true }, { label: "通过率", num: true }, { label: "第一个失败" }],
-          Object.entries(FN.categories).map(([k, c]) => ({ data: c, cells: [FUNC[k] || k, `${c.passed} / ${c.total}`,
-            c.passed === c.total ? el("span", {}, "✓ 100%") : el("span", { style: "color:var(--st-crit)" }, pct(c.passed / c.total)),
-            c.failures.length ? el("code", { class: "failmsg" }, c.failures[0].split("\n")[0]) : "–"] }))),
-        note("每题单线程运行，只检查一条规则；查询结果和参考实现逐字比对，订票按规则校验（拒售总是允许）。功能分 = 各类别通过率的平均。"));
+      let func = null;
+      if (FN) {
+        const fnTotal = Object.values(FN.categories).reduce((a, c) => a + c.total, 0);
+        if (V2) {
+          func = card(el("h3", {}, `功能测试（${fnTotal} 题${FN.crashes ? `，引擎崩溃 ${FN.crashes} 次` : ""}）`),
+            table([{ label: "类别" }, { label: "通过", num: true }, { label: "通过率", num: true }, { label: "进程" }],
+              Object.entries(FN.categories).map(([k, c]) => {
+                const proc = c.process || {};
+                return { data: c, cells: [FUNC2[k] || k, `${c.passed} / ${c.total}`,
+                  c.passed === c.total ? el("span", {}, "✓ 100%") : el("span", { style: "color:var(--st-crit)" }, pct(c.passed / c.total)),
+                  `exit ${proc.exit ?? "–"} · ${fmt(proc.wall_s, 1)} s`] };
+              })),
+            note("ABI 2 功能用例逐类运行，每类覆盖一组接口/并发规则；功能分 = 各类别通过率的平均。"));
+        } else {
+          func = card(el("h3", {}, `功能测试（${fnTotal} 题${FN.crashes ? `，引擎崩溃 ${FN.crashes} 次` : ""}）`),
+            table([{ label: "类别" }, { label: "通过", num: true }, { label: "通过率", num: true }, { label: "第一个失败" }],
+              Object.entries(FN.categories).map(([k, c]) => ({ data: c, cells: [FUNC[k] || k, `${c.passed} / ${c.total}`,
+                c.passed === c.total ? el("span", {}, "✓ 100%") : el("span", { style: "color:var(--st-crit)" }, pct(c.passed / c.total)),
+                c.failures?.length ? el("code", { class: "failmsg" }, c.failures[0].split("\n")[0]) : "–"] }))),
+            note("每题单线程运行，只检查一条规则；查询结果和参考实现逐字比对，订票按规则校验（拒售总是允许）。功能分 = 各类别通过率的平均。"));
+        }
+      }
       const mem = Q && card(el("h3", {}, "内存"), table([{ label: "场景" }, { label: "引擎峰值内存", num: true, title: "该场景各次运行中最高的进程内存，减去压测器自身的占用" }, { label: "强参考", num: true }, { label: "倍数", num: true }, { label: "内存分", num: true }],
         Q.rows.map((r) => {
           const m = r.memory_mb || {};
           return { data: r, cells: [SCEN[r.scenario], isNum(m.engine) ? `${fmt(m.engine, 0)} MB` : "–", isNum(m.strong) ? `${fmt(m.strong, 0)} MB` : "–",
             isNum(m.engine) && m.strong ? `${fmt(m.engine / m.strong, 2)}×` : "–", fmt(r.memory)] };
-        })), note(`不超过强参考得 100 分，每多一倍扣 50 分，${fmt(DATA.memory_zero, 0)} 倍及以上 0 分。`));
+        })), note(V2
+          ? `不超过强参考得 100 分，按 log2(倍数) 递减，${fmt(DATA.memory_zero, 0)} 倍及以上 0 分；每个场景取 t1/t4/t16 中的最大引擎内存比较。`
+          : `不超过强参考得 100 分，每多一倍扣 50 分，${fmt(DATA.memory_zero, 0)} 倍及以上 0 分。`));
       app.append(section("correct", "正确性、功能与质量", corr, ...(func ? [func] : []), ...(qual ? [qual] : []), ...(mem ? [mem] : []), pref));
     }
 

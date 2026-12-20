@@ -10,7 +10,7 @@
 | 评测 CLI | `tasks/railway/v2/evaluate.py` | `tasks/railway/eval/railway_eval.py` |
 | 子命令 | `prepare`、`calibrate`、`evaluate`、`score` | `prepare`、`evaluate`、`snapshots` |
 | 评分代码 | `v2/tools/scoring.py` | `eval/scoring.py` |
-| 报告 | `v2/report.py` | `report/report.py` |
+| 报告 | `report/report.py`（ABI 2 需传 `--baseline`、`--strong`、`--evaluation`/`--score`；`v2/report.py` 保留简版单页） | `report/report.py` |
 | 赛季与锚点 | 独立的 ABI 2 基线 / 强参考 / 内存校准 | ABI 1 旧赛季与锚点，禁止跨版本混用 |
 
 ## 主线构建、评测与凭证

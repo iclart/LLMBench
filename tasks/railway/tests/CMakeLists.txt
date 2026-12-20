@@ -166,6 +166,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     list(APPEND REPORT_SMOKE_ARGS --strong)
   endif()
   add_test(NAME rail_report_smoke COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/report_smoke.py ${REPORT_SMOKE_ARGS})
+  add_test(NAME rail_report_v2_smoke COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/report_v2_smoke.py --work ${DATA}/report_v2_smoke)
   # The packaged workspace: whitelist, stub builds, baseline passes make check/score.
   if(RAIL_HAVE_STRONG)
     set(PACKAGE_ANSWERS strong)

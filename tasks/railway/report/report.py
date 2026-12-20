@@ -3,11 +3,20 @@
 
   report.py --season DIR --runs PATH [PATH...] --out DIR
             [--names FILE] [--env-file FILE]... [--full-transcript]
+            [ABI 2: --baseline RESULT.json --strong RESULT.json
+             --evaluation RUN=EVAL_DIR_OR_RESULT_JSON ...
+             [--score RUN=SCORE.json ...]]
 
 --runs takes run directories (with run.json) or directories holding them,
 up to two levels deep. The report is a directory: index.html (the season's
 leaderboard) and runs/<run>.html (one page per run). Every page is
 self-contained: no network access, no external scripts or styles.
+
+ABI 1 seasons carry anchors.json in the season directory. ABI 2 seasons use
+separate anchor and evaluation outputs: pass --baseline and --strong (the
+anchor result.json files) and map each run directory name to its evaluation
+output directory (or result.json; score.json is read from the same directory
+unless --score gives its path).
 
 Only standard runs are ranked: the standard time limit, scored against this
 season, with the task version and prompt the season was prepared with.
@@ -24,7 +33,9 @@ import difflib
 import hashlib
 import html
 import json
+import math
 import re
+import statistics
 import sys
 from collections import Counter
 from pathlib import Path
@@ -40,11 +51,13 @@ import transcript as transcript_format  # noqa: E402
 
 SCENARIOS = ["daily", "spring", "refund_wave"]
 THREADS = [1, 4, 16]
+OPS_V2 = ("query", "book", "exchange", "refund")
 KEYS = [f"{sc}/t{t}" for sc in SCENARIOS for t in THREADS]
 # Total of a submission matching the strong reference exactly (transport at par).
 REF_TOTAL = (scoring.PERF_WEIGHT * 100 + scoring.FUNCTIONAL_WEIGHT * 100
              + scoring.TRANSPORT_WEIGHT * scoring.TRANSPORT_PAR[1] + scoring.PREF_WEIGHT * 100
              + scoring.MEMORY_WEIGHT * 100)
+REF_TOTAL_V2 = 100.0
 STANDARD_MINUTES = taskinfo.MINUTES
 CURVE_STEP_MIN = 5
 SOURCE_SUFFIXES = {".cpp", ".cc", ".cxx", ".h", ".hpp", ".hh", ".inc"}
@@ -141,19 +154,123 @@ def load_intents(path):
     return None
 
 
-def load_season(d):
+def load_v2_main_count(path):
+    """ABI 2 loads freeze PREFILL/MAIN/QUIET sections; show the MAIN call count."""
+    try:
+        with open(path) as f:
+            if not f.readline().startswith("RAILV2"):
+                return None
+            for _ in range(2):
+                header = f.readline().split()
+                if len(header) != 2:
+                    return None
+                name, count = header[0], int(header[1])
+                if name == "MAIN":
+                    return count
+                for _ in range(count):
+                    if not f.readline():
+                        return None
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def v2_anchor_entry(m):
+    """Flatten an ABI 2 measurement for the shared report/JavaScript shape."""
+    out = dict(m)
+    lat = m.get("latency") or {}
+    for op in OPS_V2:
+        out[f"{op}_p99_ns"] = (lat.get(op) or {}).get("p99_ns")
+    walls = [((r.get("process") or {}).get("wall_s")) for r in (m.get("raw") or [])]
+    walls = [w for w in walls if isinstance(w, (int, float))]
+    out["wall_s"] = statistics.median(walls) if walls else None
+    return out
+
+
+def load_v2_anchor(path, label):
+    data = load_json(path)
+    if not data or data.get("abi_version") != 2:
+        sys.exit(f"{path} is not an ABI 2 {label} anchor result")
+    return data
+
+
+def load_season(d, baseline=None, strong=None):
     d = Path(d).resolve()
     meta = load_json(d / "season.json")
+    if not meta:
+        sys.exit(f"{d} is not a prepared season (season.json is needed)")
+    abi = meta.get("abi_version", 1)
+    if abi == 2:
+        if not baseline or not strong:
+            sys.exit("ABI 2 report requires --baseline and --strong anchor result.json files")
+        base_raw = load_v2_anchor(baseline, "baseline")
+        strong_raw = load_v2_anchor(strong, "strong")
+        season_bytes = (d / "season.json").read_bytes()
+        inputs_sha256 = hashlib.sha256(season_bytes).hexdigest()
+        for label, data in (("baseline", base_raw), ("strong", strong_raw)):
+            if data.get("task_version") != meta.get("task_version"):
+                sys.exit(f"{label} anchor task_version does not match the season")
+            if data.get("inputs_sha256") != inputs_sha256:
+                sys.exit(f"{label} anchor inputs_sha256 does not match season.json")
+        anchors = {label: {k: v2_anchor_entry(m) for k, m in data.get("measurements", {}).items()}
+                   for label, data in (("baseline", base_raw), ("strong", strong_raw))}
+        meta = dict(meta)
+        meta["name"] = meta.get("name") or d.name
+        meta["created"] = None
+        meta["cpus"] = strong_raw.get("cpus")
+        meta["machine"] = {
+            "os": strong_raw.get("platform"),
+            "logical_cpus": len(strong_raw.get("cpus") or []),
+            "compiler": strong_raw.get("compiler"),
+            "platform": strong_raw.get("platform"),
+        }
+        return {
+            "dir": d, "meta": meta, "anchors": anchors,
+            "anchor_results": {"baseline": base_raw, "strong": strong_raw},
+            "abi_version": 2, "inputs_sha256": inputs_sha256,
+            "fingerprint": inputs_sha256[:16],
+            "name": meta.get("name") or d.name,
+            "world": world_stats(d / "world.world"),
+            "intents": {sc: load_v2_main_count(d / f"{sc}.load") for sc in SCENARIOS},
+        }
     anchors = load_json(d / "anchors.json")
-    if not meta or not anchors:
+    if not anchors:
         sys.exit(f"{d} is not a prepared season (season.json and anchors.json are needed)")
     fingerprint = meta.get("fingerprint") or hashlib.sha256((d / "anchors.json").read_bytes()).hexdigest()[:16]
     return {
         "dir": d, "meta": meta, "anchors": anchors, "fingerprint": fingerprint,
+        "abi_version": 1, "inputs_sha256": None,
         "name": meta.get("name") or d.name,
         "world": world_stats(d / "world.world"),
         "intents": {sc: load_intents(d / f"{sc}.load") for sc in SCENARIOS},
     }
+
+
+def load_v2_evaluation(path, score_path=None):
+    """Read an ABI 2 evaluate output directory (result.json + score.json)."""
+    p = Path(path)
+    if p.is_dir():
+        result = load_json(p / "result.json")
+        default_score = p / "score.json"
+    else:
+        result = load_json(p)
+        default_score = p.with_name("score.json")
+    score = load_json(score_path) if score_path else load_json(default_score)
+    if not result or result.get("abi_version") != 2:
+        sys.exit(f"{path} is not an ABI 2 evaluation result")
+    result = dict(result)
+    result["scores"] = score
+    result["season"] = {"fingerprint": str(result.get("inputs_sha256") or "")[:16],
+                        "name": None}
+    result["mode"] = "full"
+    if p.is_dir():
+        for filename, key in (("compile.txt", "compile_log"), ("compile-checks.txt", "compile_checks_log")):
+            source = p / filename
+            if source.is_file():
+                text = source.read_text(errors="replace")
+                if text.strip():
+                    result[key] = text[-6000:]
+    return result
 
 
 # ------------------------------------------------------------------ runs
@@ -190,6 +307,24 @@ def classify_failure(text):
 
 
 def measurement_status(res, key):
+    if res.get("abi_version") == 2:
+        m = res.get("measurements", {}).get(key)
+        if not m:
+            return "missing"
+        score = ((res.get("scores") or {}).get("measurements", {}) or {}).get(key) or {}
+        status = score.get("status")
+        if status == "quality_gate":
+            return "gate"
+        if status == "insufficient_samples":
+            return "missing"
+        if not m.get("ok"):
+            raw = m.get("raw") or []
+            if any((r.get("process") or {}).get("timed_out") for r in raw):
+                return "timeout"
+            return "wrong"
+        if status and status != "ok":
+            return "wrong"
+        return "ok"
     if res.get("fatal"):
         return "fatal"
     sc = key.split("/")[0]
@@ -215,13 +350,49 @@ def group_label(key, names):
     return f"{label} · {taskinfo.tool_name(tool)}"
 
 
-def load_run(d, season, names):
+def load_run(d, season, names, v2_eval=None):
     run = load_json(d / "run.json", {})
     snaps = sorted(p.name for p in (d / "snapshots").iterdir() if p.is_dir()) if (d / "snapshots").is_dir() else []
+    if season["abi_version"] == 2:
+        results = {}
+        final_name = snaps[-1] if snaps else None
+        if v2_eval is not None and final_name:
+            results[final_name] = v2_eval
+        final = results.get(final_name) if final_name else None
+        r = {"dir": d, "run": run, "snaps": snaps, "results": results, "final_name": final_name, "final": final}
+        reasons = []
+        if not final:
+            category = "unscored"
+        else:
+            if run.get("minutes") != STANDARD_MINUTES:
+                reasons.append(f"时限 {run.get('minutes')} 分钟（标准 {STANDARD_MINUTES}）")
+            if run.get("abi_version") != 2:
+                reasons.append("运行记录不是 ABI 2")
+            tv, sv = run.get("task_version"), season["meta"].get("task_version")
+            if not tv:
+                reasons.append("运行记录没有任务版本")
+            elif sv and tv != sv:
+                reasons.append(f"任务包版本 {tv} 与赛季 {sv} 不同")
+            if final.get("task_version") != sv:
+                reasons.append(f"评分结果任务指纹 {final.get('task_version')} 与赛季 {sv} 不同")
+            if final.get("inputs_sha256") != season.get("inputs_sha256"):
+                reasons.append("评分结果属于另一个赛季输入")
+            scores = final.get("scores") or {}
+            if not scores:
+                reasons.append("没有正式评分结果")
+            elif scores.get("status") != "scored" or not isinstance(scores.get("total"), (int, float)):
+                reasons.append("评分分项不完整，无正式总分")
+            category = "nonstandard" if reasons else "ranked"
+        r["category"], r["reasons"] = category, reasons
+        r["key"] = group_key(run)
+        r["label"] = group_label(r["key"], names)
+        r["abi_version"] = 2
+        return r
     results = {s: load_json(d / "results" / f"{s}.json") for s in snaps}
     final_name = snaps[-1] if snaps else None
     final = results.get(final_name) if final_name else None
-    r = {"dir": d, "run": run, "snaps": snaps, "results": results, "final_name": final_name, "final": final}
+    r = {"dir": d, "run": run, "snaps": snaps, "results": results, "final_name": final_name, "final": final,
+         "abi_version": 1}
 
     reasons = []
     if run.get("tool") == "reference":
@@ -257,8 +428,18 @@ def final_summary(r):
     f = r["final"]
     if not f:
         return None
-    s = f["scores"]
+    s = f.get("scores") or {}
     statuses = {k: measurement_status(f, k) for k in KEYS}
+    if r.get("abi_version") == 2:
+        return {
+            "total": s.get("total"), "performance": s.get("performance"), "transport": None,
+            "preference": s.get("preference"), "functional": s.get("functional"), "memory": s.get("memory"),
+            "fatal": None, "needs_review": None,
+            "scores": {k: ((s.get("measurements") or {}).get(k) or {}).get("score", 0.0) for k in KEYS},
+            "statuses": statuses,
+            "gated": sum(1 for k in KEYS if statuses[k] not in ("ok", "timeout")),
+            "failed": any(st in ("wrong", "crash", "memory", "fatal") for st in statuses.values()),
+        }
     return {
         "total": s["total"], "performance": s["performance"], "transport": s.get("transport"),
         "preference": s["preference"], "functional": s.get("functional"), "memory": s.get("memory"),
@@ -271,6 +452,12 @@ def final_summary(r):
 
 
 def score_curve(r):
+    if r.get("abi_version") == 2:
+        f = r["final"]
+        if f and isinstance((f.get("scores") or {}).get("total"), (int, float)):
+            return [{"name": r["final_name"], "t": r["run"].get("elapsed_min") or snapshot_minutes(r["final_name"], r["run"]),
+                     "total": f["scores"]["total"], "mode": "full", "fatal": None}]
+        return []
     pts = []
     for name in r["snaps"]:
         res = r["results"].get(name)
@@ -325,7 +512,7 @@ def clip_output(text, full):
     return "\n".join(lines[:OUTPUT_HEAD] + [f"… 省略 {len(lines) - OUTPUT_HEAD - OUTPUT_TAIL} 行 …"] + lines[-OUTPUT_TAIL:])
 
 
-MAKE_CHECK = re.compile(r"\bmake\b[^;&|\n]*\bcheck\b")
+MAKE_CHECK = re.compile(r"\b(?:make\b[^;&|\n]*\bcheck\b|workspace\.py\s+check\b)")
 SCENARIO_LINE = re.compile(r"^== (\w+): (\d+) threads, judged")
 JUDGE_LINE = re.compile(r"railjudge: (ok|FAILED), (\d+) calls/s, p99 ([\d.]+) us")
 COMPILE_ERROR = re.compile(r"^\S+?:\d+(?::\d+)?: (?:fatal )?error: (.*)$", re.M)
@@ -391,6 +578,7 @@ def analyze_transcript(t, run, full):
             if lane == "shell" and cmd and MAKE_CHECK.search(cmd):
                 lane = "check"
                 scen, cur = {}, None
+                v2_cases, v2_crashes = None, None
                 for line in out.splitlines():
                     m = SCENARIO_LINE.match(line)
                     if m:
@@ -399,8 +587,22 @@ def analyze_transcript(t, run, full):
                     if m and cur:
                         scen[cur] = {"ok": m.group(1) == "ok", "throughput": int(m.group(2)),
                                      "p99_us": float(m.group(3))}
-                passed = "make check: all scenarios passed" in out and not e.get("error")
-                checks.append({"t": mins(e["t"]), "passed": passed, "scenarios": scen})
+                    stripped = line.strip()
+                    if stripped.startswith("{") and '"categories"' in stripped:
+                        try:
+                            value = json.loads(stripped)
+                            if isinstance(value.get("categories"), dict) and "crashes" in value:
+                                v2_cases, v2_crashes = value["categories"], value["crashes"]
+                        except ValueError:
+                            pass
+                if v2_cases is not None:
+                    passed = (not e.get("error") and v2_crashes == 0 and bool(v2_cases)
+                              and all(c.get("passed") == c.get("total") for c in v2_cases.values()))
+                    checks.append({"t": mins(e["t"]), "passed": passed, "scenarios": scen,
+                                   "cases": v2_cases, "crashes": v2_crashes})
+                else:
+                    passed = "make check: all scenarios passed" in out and not e.get("error")
+                    checks.append({"t": mins(e["t"]), "passed": passed, "scenarios": scen})
             if lane in ("shell", "check"):
                 errs = COMPILE_ERROR.findall(out)
                 if errs:
@@ -561,14 +763,66 @@ def dist_series(m):
             "timeline": timeline}
 
 
+def _v2_p99_us(m, op):
+    lat = (m or {}).get("latency")
+    ns = (lat.get(op) or {}).get("p99_ns") if isinstance(lat, dict) else (m or {}).get(f"{op}_p99_ns")
+    return (ns or 0) / 1000 if ns else None
+
+
+def _v2_anchor_view(m):
+    return {"throughput": (m or {}).get("throughput"),
+            **{f"{op}_p99_us": _v2_p99_us(m, op) for op in OPS_V2}}
+
+
 def measurement_rows(r, season):
     f = r["final"]
     anchors = season["anchors"]
     rows = []
     for k in KEYS:
         m = f.get("measurements", {}).get(k) or {}
-        sc = f["scores"]["measurements"].get(k) or {}
+        sc = ((f.get("scores") or {}).get("measurements") or {}).get(k) or {}
         b, s = anchors["baseline"].get(k) or {}, anchors["strong"].get(k) or {}
+        if r.get("abi_version") == 2:
+            lat = m.get("latency") or {}
+            raw = m.get("raw") or []
+            exact = [x.get("exact_calls") for x in raw if isinstance(x.get("exact_calls"), int)]
+            unresolved = [x.get("unresolved_calls") for x in raw if isinstance(x.get("unresolved_calls"), int)]
+            errors = []
+            for x in raw:
+                for err in x.get("errors") or []:
+                    if isinstance(err, dict):
+                        text = str(err.get("kind") or "")
+                        if err.get("detail"):
+                            text += ": " + str(err["detail"])
+                    else:
+                        text = str(err)
+                    if text:
+                        errors.append(text)
+            repeats = [{"throughput": x.get("throughput")} for x in raw
+                       if isinstance(x.get("throughput"), (int, float))]
+            rows.append({
+                "key": k, "status": measurement_status(f, k),
+                "score": sc.get("score", 0.0), "thr_score": sc.get("throughput_score"),
+                "lat_score": sc.get("latency_score"), "latency_by_op": sc.get("latency_by_op"),
+                "throughput": m.get("throughput"),
+                "query_p99_us": _v2_p99_us(m, "query"), "book_p99_us": _v2_p99_us(m, "book"),
+                "exchange_p99_us": _v2_p99_us(m, "exchange"), "refund_p99_us": _v2_p99_us(m, "refund"),
+                "init_s": None, "maxrss_mb": m.get("engine_mb"), "peak_mb": m.get("maxrss_mb"),
+                "engine_mb": m.get("engine_mb"), "mem_limit_mb": None,
+                "runs": len(raw), "repeats": repeats, "timeout_s": None,
+                "base": _v2_anchor_view(b), "strong": _v2_anchor_view(s),
+                "dist": {"sub": None, "base": None, "strong": None},
+                "judge": {
+                    "ok_runs": sum(1 for x in raw if x.get("ok")),
+                    "runs": len(raw),
+                    "exact": [min(exact), max(exact)] if exact else None,
+                    "unresolved": [min(unresolved), max(unresolved)] if unresolved else None,
+                    "complete": bool(raw) and all(x.get("complete_linearizability_proof") for x in raw),
+                    "inventory_complete": bool(raw) and all(x.get("large_inventory_audit_complete", True) for x in raw),
+                    "errors": errors[:6],
+                },
+            })
+            continue
         rows.append({
             "key": k, "status": measurement_status(f, k), "score": sc.get("score", 0.0),
             "thr_score": sc.get("throughput_score", 0.0), "lat_score": sc.get("latency_score", 0.0),
@@ -586,6 +840,38 @@ def measurement_rows(r, season):
 
 
 def correctness(f):
+    if f.get("abi_version") == 2:
+        out, logs = [], {}
+        for sc in SCENARIOS:
+            errors, counts, failure = [], Counter(), None
+            for key in KEYS:
+                if not key.startswith(sc + "/"):
+                    continue
+                m = f.get("measurements", {}).get(key) or {}
+                if not m:
+                    failure = failure or "无测量数据"
+                    continue
+                st = measurement_status(f, key)
+                if st in ("wrong", "crash", "memory", "fatal", "timeout"):
+                    failure = failure or "执行或裁判失败"
+                for x in m.get("raw") or []:
+                    if not x.get("ok"):
+                        for err in x.get("errors") or []:
+                            if isinstance(err, dict):
+                                text = str(err.get("kind") or "")
+                                if err.get("detail"):
+                                    text += ": " + str(err["detail"])
+                            else:
+                                text = str(err)
+                            if text:
+                                errors.append(f"{key}: {text}")
+                                counts[text[:140]] += 1
+            out.append({"scenario": sc, "failure": failure, "error_counts": dict(counts) or None,
+                        "errors": errors[:20]})
+        for key in ("compile_log", "compile_checks_log"):
+            if f.get(key):
+                logs[key] = f[key][-6000:]
+        return {"scenarios": out, "logs": logs, "flags": []}
     out = []
     for sc in SCENARIOS:
         info = f.get("scenarios", {}).get(sc) or {}
@@ -601,6 +887,8 @@ def correctness(f):
 
 
 def quality_threads(f):
+    if f.get("abi_version") == 2:
+        return 1
     s = f.get("scores") or {}
     return s.get("quality_threads", s.get("preference_threads", 1))
 
@@ -609,6 +897,28 @@ def booking_quality(f, season):
     """Satisfaction (the gate), passenger-minutes (transport) and utilization per scenario."""
     qt = quality_threads(f)
     s = f.get("scores") or {}
+    if f.get("abi_version") == 2:
+        rows = []
+        gates = s.get("quality_gates") or {}
+        for sc in SCENARIOS:
+            k = f"{sc}/t{qt}"
+            q = (f.get("measurements", {}).get(k) or {}).get("quality")
+            sq = (season["anchors"]["strong"].get(k) or {}).get("quality")
+            ratio = (q or {}).get("satisfaction", 0) / sq.get("satisfaction") if q and sq and sq.get("satisfaction") else None
+            gate = {"passed": bool(gates.get(sc)), "ratio": ratio} if gates.get(sc) is not None else None
+            own = [(f.get("measurements", {}).get(f"{sc}/t{t}") or {}).get("engine_mb") for t in THREADS]
+            ref = [(season["anchors"]["strong"].get(f"{sc}/t{t}") or {}).get("engine_mb") for t in THREADS]
+            own_max = max(own) if all(isinstance(v, (int, float)) and v > 0 for v in own) else None
+            ref_max = max(ref) if all(isinstance(v, (int, float)) and v > 0 for v in ref) else None
+            if own_max and ref_max:
+                ratio_mem = own_max / ref_max
+                mem_score = 100.0 if ratio_mem <= 1 else max(0.0, 100.0 * (1 - math.log2(ratio_mem) / math.log2(4)))
+            else:
+                mem_score = None
+            rows.append({"scenario": sc, "q": q, "strong": sq, "gate": gate,
+                         "memory": mem_score, "memory_mb": {"engine": own_max, "strong": ref_max}})
+        return {"threads": qt, "rows": rows, "gate": 0.85, "floor": None, "ceil": None,
+                "memory_zero": 4}
     rows = []
     for sc in SCENARIOS:
         k = f"{sc}/t{qt}"
@@ -680,6 +990,11 @@ def build_index(season, runs):
         ends = Counter(r["run"].get("end_reason") for r in rs)
         curves = [score_curve(r) for r in rs]
         grid = [i * CURVE_STEP_MIN for i in range(STANDARD_MINUTES // CURVE_STEP_MIN + 1)]
+        if season.get("abi_version") == 2:
+            elapsed = mean(r["run"].get("elapsed_min") for r in rs)
+            curve = [[elapsed, mean(totals)]] if elapsed is not None and mean(totals) is not None else []
+        else:
+            curve = [[t, mean(step_value(c, t) for c in curves)] for t in grid]
         rows.append({
             "key": list(key), "label": group_label(key, NAMES), "manual": key[3], "n": len(rs),
             "mean": mean(totals), "min": min(totals), "max": max(totals),
@@ -693,7 +1008,7 @@ def build_index(season, runs):
             "per_usd": (mean(totals) / mean(costs)) if costs and mean(costs) else None,
             "heat": {k: mean(f["scores"][k] for f in finals) for k in KEYS},
             "heat_failed": {k: sum(1 for f in finals if f["statuses"][k] not in ("ok", "timeout")) for k in KEYS},
-            "curve": [[t, mean(step_value(c, t) for c in curves)] for t in grid],
+            "curve": curve,
             "runs": [{"id": r["id"], "page": f"runs/{r['id']}.html", "total": f["total"], "failed": f["failed"],
                       "start": r["run"].get("start")} for r, f in zip(rs, finals)],
         })
@@ -703,24 +1018,40 @@ def build_index(season, runs):
         for rr in groups[tuple(g["key"])]:
             rr["slot"] = g["slot"]
     a = season["anchors"]
-    anchor_rows = [{"key": k, **{f"{e}_{m}": (a[e].get(k) or {}).get(m) for e in ("baseline", "strong")
-                                 for m in ("throughput", "query_p99_ns", "book_p99_ns", "wall_s")}} for k in KEYS]
+    if season.get("abi_version") == 2:
+        anchor_rows = []
+        for k in KEYS:
+            row = {"key": k}
+            for e in ("baseline", "strong"):
+                entry = a[e].get(k) or {}
+                for m in ("throughput", "query_p99_ns", "book_p99_ns", "exchange_p99_ns",
+                          "refund_p99_ns", "engine_mb", "wall_s"):
+                    row[f"{e}_{m}"] = entry.get(m)
+            anchor_rows.append(row)
+    else:
+        anchor_rows = [{"key": k, **{f"{e}_{m}": (a[e].get(k) or {}).get(m) for e in ("baseline", "strong")
+                                     for m in ("throughput", "query_p99_ns", "book_p99_ns", "wall_s")}} for k in KEYS]
     meta = season["meta"]
+    abi = season.get("abi_version", 1)
     return {
-        "page": "index",
+        "page": "index", "abi_version": abi,
         "season": {"name": season["name"], "fingerprint": season["fingerprint"], "created": meta.get("created"),
                    "task_version": meta.get("task_version"), "machine": meta.get("machine"),
                    "cpus": meta.get("cpus"), "world": season["world"],
                    "intents": season["intents"], "anchors": anchor_rows,
-                   "harness_mb": a.get("harness_mb")},
+                   "harness_mb": a.get("harness_mb"), "visibility": meta.get("visibility")},
         "groups": rows,
         "others": [run_meta(r) for r in runs if r["category"] != "ranked"],
-        "keys": KEYS, "ref_total": REF_TOTAL, "standard_minutes": STANDARD_MINUTES,
+        "keys": KEYS, "ref_total": REF_TOTAL_V2 if abi == 2 else REF_TOTAL,
+        "standard_minutes": STANDARD_MINUTES,
     }
 
 
 def build_run_page(r, season, full):
-    page = {"page": "run", "season": {"name": season["name"]}, "keys": KEYS, "ref_total": REF_TOTAL, "standard_minutes": STANDARD_MINUTES, "run": run_meta(r),
+    abi = season.get("abi_version", 1)
+    page = {"page": "run", "abi_version": abi, "season": {"name": season["name"]},
+            "keys": KEYS, "ref_total": REF_TOTAL_V2 if abi == 2 else REF_TOTAL,
+            "standard_minutes": STANDARD_MINUTES, "run": run_meta(r),
             "events": r["run"].get("events") or [], "machine": r["run"].get("machine")}
     if r["final"]:
         page["measurements"] = measurement_rows(r, season)
@@ -728,9 +1059,14 @@ def build_run_page(r, season, full):
         page["preference"] = preference(r["final"], season)
         page["quality"] = booking_quality(r["final"], season)
         page["functional"] = r["final"].get("functional")
-        page["memory_zero"] = scoring.MEMORY_ZERO_RATIO
+        page["memory_zero"] = 4 if abi == 2 else scoring.MEMORY_ZERO_RATIO
         page["build"] = r["final"].get("build")
-        page["eval_machine"] = r["final"].get("machine")
+        if abi == 2:
+            res = r["final"]
+            page["eval_machine"] = {"os": res.get("platform"), "logical_cpus": len(res.get("cpus") or []),
+                                    "compiler": res.get("compiler"), "platform": res.get("platform")}
+        else:
+            page["eval_machine"] = r["final"].get("machine")
     t = load_transcript(r["dir"])
     page["activity"] = analyze_transcript(t, r["run"], full) if t else None
     page["code"] = code_evolution(r)
@@ -807,16 +1143,49 @@ def main():
     ap.add_argument("--names", help="JSON file mapping model IDs to display names")
     ap.add_argument("--env-file", action="append", default=[], help="redact every value in this KEY=VALUE file")
     ap.add_argument("--full-transcript", action="store_true", help="keep tool outputs whole")
+    ap.add_argument("--baseline", help="ABI 2: baseline anchor result.json")
+    ap.add_argument("--strong", help="ABI 2: strong reference anchor result.json")
+    ap.add_argument("--evaluation", action="append", default=[], metavar="RUN=DIR",
+                    help="ABI 2: map a run directory name to its evaluate output directory (or result.json)")
+    ap.add_argument("--score", action="append", default=[], metavar="RUN=SCORE.json",
+                    help="ABI 2: score.json for a run when it is not next to result.json")
     a = ap.parse_args()
 
     NAMES.update(load_json(a.names, {}) if a.names else {})
-    season = load_season(a.season)
+    season = load_season(a.season, a.baseline, a.strong)
     dirs = discover(a.runs)
     if not dirs:
         sys.exit("no run directories (with run.json) found")
+
+    def parse_mapping(specs, flag):
+        mapping = {}
+        for spec in specs:
+            if "=" not in spec:
+                if len(dirs) != 1:
+                    sys.exit(f"{flag} without RUN=... requires exactly one run directory")
+                key, path = dirs[0].name, spec
+            else:
+                key, path = spec.split("=", 1)
+            mapping[key] = path
+        return mapping
+
+    eval_specs = parse_mapping(a.evaluation, "--evaluation")
+    score_specs = parse_mapping(a.score, "--score")
+    eval_cache = {}
     runs, used = [], set()
     for d in dirs:
-        r = load_run(d, season, NAMES)
+        v2_eval = None
+        if season["abi_version"] == 2:
+            spec = eval_specs.get(d.name, eval_specs.get(str(d)))
+            if spec:
+                resolved = Path(spec).resolve()
+                score_spec = score_specs.get(d.name, score_specs.get(str(d)))
+                resolved_score = Path(score_spec).resolve() if score_spec else None
+                cache_key = (resolved, resolved_score)
+                if cache_key not in eval_cache:
+                    eval_cache[cache_key] = load_v2_evaluation(resolved, resolved_score)
+                v2_eval = eval_cache[cache_key]
+        r = load_run(d, season, NAMES, v2_eval)
         r["id"] = run_id(r, used)
         runs.append(r)
     index = build_index(season, runs)
@@ -837,9 +1206,14 @@ def main():
           f"{cats.get('unscored', 0)} unscored; {redact.count} secret(s) redacted)", file=sys.stderr)
     for r in runs:
         if r["category"] == "unscored":
-            print(f"  not scored yet: {r['dir']}\n    python3 {TASK / 'eval/railway_eval.py'} snapshots --season "
-                  f"{season['dir']} --snapshots {r['dir'] / 'snapshots'} --out {r['dir'] / 'results'}",
-                  file=sys.stderr)
+            if season.get("abi_version") == 2:
+                print(f"  not scored yet: {r['dir']}\n    python3 {TASK / 'v2/evaluate.py'} evaluate --season "
+                      f"{season['dir']} --build <build> --src <final snapshot src> --calibration <calibration.json> "
+                      f"--out <eval dir> ... then pass --evaluation {r['dir'].name}=<eval dir>", file=sys.stderr)
+            else:
+                print(f"  not scored yet: {r['dir']}\n    python3 {TASK / 'eval/railway_eval.py'} snapshots --season "
+                      f"{season['dir']} --snapshots {r['dir'] / 'snapshots'} --out {r['dir'] / 'results'}",
+                      file=sys.stderr)
 
 
 if __name__ == "__main__":
